@@ -19,9 +19,13 @@ On the same GNOME Wayland installation, `getDisplayMedia({video: {displaySurface
 
 In a second run, a test-only `LD_PRELOAD` shim changed only the `types` entry of `org.freedesktop.portal.ScreenCast.SelectSources` from `1` to `2` (windows only). The GNOME portal backend received `types=2` and proceeded to `Start`. This confirms the window-only request reaches the native chooser path. No source was selected and no pixels were captured. Chromium still returned the synthetic `screen:-1:0` device ID before selection, so the shim does not fix browser-side attribution and is not a shipping solution.
 
-## What to try next (not implemented)
+Repeating the probe with an ordinary video-only `getDisplayMedia` request and `types=3` (monitor `1` | window `2`) reached the GNOME backend with both bits set and proceeded to `Start`. This verifies the combined request, not the rendered chooser or capture pixels. The test shim was not added to the runtime or release.
 
-For **windows**, prototype a narrow CEF/Chromium change that lets the Alloy display-capture path request both monitors and windows (`types=3`) on Wayland when the site's restrictions permit it. WebRTC defines `kAnyScreenContent` for this. Keep the portal as the chooser and verify that Chromium reports and enforces the selected surface type correctly; changing just the portal mask is not sufficient evidence. For **tabs**, Chromium needs to capture the selected `WebContents`, not a compositor surface. That is separate browser-side work: a chooser must be able to pass the selected tab to the capture pipeline. A GTK picker alone cannot do that through the current permission API.
+## Browsah integration
+
+`src/screencast.rs` applies the same change from the Browsah executable, without a custom CEF build or `LD_PRELOAD`. It changes only WebRTC's monitor-only `SelectSources` call to the desktop ScreenCast portal, and only if the portal advertises support for both monitors and windows. The original Browsah permission check and the native picker still run; the portal grants one selected source as before. All other GIO calls are forwarded untouched.
+
+On the same GNOME Wayland setup, a release build of Browsah without `LD_PRELOAD` sent `types=3`; the GNOME backend received it and proceeded to `Start`. Selection, cancellation, captured pixels and Teams were not tested in this run. This change does not add browser tabs as sources, change Chromium's reporting of the selected surface, or implement website source preferences that CEF Alloy does not pass through.
 
 ## Reproduce
 
@@ -35,7 +39,7 @@ gdbus call --session --dest org.freedesktop.portal.Desktop \
 dbus-monitor --session "type='method_call',interface='org.freedesktop.portal.ScreenCast'"
 ```
 
-In another terminal from the repo root, start a temporary profile (remove its directory after the browser exits):
+In another terminal from the repo root, start a temporary profile (remove its directory after the browser exits). The commands use the older installed binary to reproduce the baseline; to see `types=3` with this change, build from source and substitute the binary and library directory in `target/release`:
 
 ```sh
 tmp=$(mktemp -d)

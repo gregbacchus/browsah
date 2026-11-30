@@ -18,6 +18,8 @@ fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
+    // CEF calls this GIO symbol from libcef.so. Export only the portal shim, not the whole executable.
+    println!("cargo:rustc-link-arg-bin=browsah=-Wl,--export-dynamic-symbol=g_dbus_proxy_call");
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let mut files = vec![root.join("README.md")];
     collect(&root.join("docs"), &["md"], &mut files);

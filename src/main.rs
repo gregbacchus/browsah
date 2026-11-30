@@ -27,6 +27,7 @@ mod picker;
 mod profile;
 mod refresh;
 mod router;
+mod screencast;
 mod selector;
 mod store;
 mod suggest;
