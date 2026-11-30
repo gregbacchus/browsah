@@ -92,6 +92,9 @@ All at 2880x1568, native Wayland, zero-copy, single run each.
 6. **Extensions.** No tab bridge (`chrome.tabs` is empty), no extension keyboard shortcuts or context-menu items, and extensions load only into the profile's shared storage context (measured: none in `storage: isolated` windows, so they cannot be allowed or denied per window, only shown or hidden); 1Password needs a root-owned browser binary and an allowlist entry ([chrome-extensions.md](chrome-extensions.md)).
 7. **Upstream.** No CEF/Chromium maintainer statement or bug exists for the Mesa/Wayland
    failure; a minimal bug report is worth filing.
+8. **Screen sharing.** Browsah already uses the native Wayland ScreenCast portal. CEF Alloy's
+   default capture path asks for monitors only, even when the portal supports windows. Tabs
+   are outside the portal API. See [screen capture sources](2026-11-30-screen-capture-sources.md).
 
 ## Planned direction
 

@@ -16,6 +16,7 @@
   #drop.over { background: #4a90e233; }
   iframe { width: 100%; height: 120px; border: 1px solid #8886; }
   video { max-width: 240px; background: #000; }
+  #screen-share-preview { max-width: min(640px, 100%); height: auto; }
 </style>
 <h1>browsah edge-feature test page</h1>
 <p class="hint">Everything the browser does around the page rather than in it. Try each button; results land in the log at the bottom (and some in the browser's own UI). Best opened from a <code>file://</code> URL or served over http://localhost.</p>
@@ -68,7 +69,6 @@
   <button onclick="perm('show notification', async () => { const r = await Notification.requestPermission(); if (r === 'granted') new Notification('browsah', {body: 'Test notification'}); return r })">Show notification</button>
   <button onclick="perm('clipboard read', () => navigator.clipboard.readText())">Clipboard read</button>
   <button onclick="perm('clipboard write', () => navigator.clipboard.writeText('browsah test ' + Date.now()).then(() => 'written'))">Clipboard write</button>
-  <button onclick="perm('screen share', () => navigator.mediaDevices.getDisplayMedia({video: true}))">Screen share</button>
   <button onclick="perm('midi', () => navigator.requestMIDIAccess().then(() => 'ok'))">MIDI</button>
   <button onclick="perm('persistent storage', () => navigator.storage.persist())">Persistent storage</button>
   <button onclick="perm('idle detection', () => IdleDetector.requestPermission())">Idle detection</button>
@@ -78,6 +78,11 @@
   <button onclick="perm('protocol handler', () => { navigator.registerProtocolHandler('web+edge', location.origin + '/%s'); return 'requested' })">Protocol handler</button>
 </div>
 <div class="row"><button onclick="queryAll()">Query current permission states</button></div>
+
+<h2>Screen sharing</h2>
+<p class="hint">Choose a source in the picker. The test shows one frame here, then stops sharing. The image is not saved or uploaded.</p>
+<div class="row"><button onclick="screenShareSnapshot(this)">Screen share snapshot</button></div>
+<canvas id="screen-share-preview" role="img" aria-label="Snapshot of the selected screen-sharing source" hidden></canvas>
 
 <h2>Downloads</h2>
 <div class="row">
@@ -243,6 +248,44 @@ async function perm(name, f) {
     if (r && r.getTracks) { log(name + ': granted (' + r.getTracks().map(t => t.kind + ' ' + t.label).join(', ') + ')'); r.getTracks().forEach(t => t.stop()); }
     else log(name + ': ' + JSON.stringify(r));
   } catch (e) { log(name + ': ' + (e.name || '') + ' ' + (e.message || e)); }
+}
+async function screenShareSnapshot(button) {
+  const preview = document.getElementById('screen-share-preview');
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  let stream, timeout;
+  button.disabled = true;
+  preview.hidden = true;
+  preview.width = 0;
+  log('screen share: requesting a source…');
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
+    const [track] = stream.getVideoTracks();
+    if (!track || track.readyState === 'ended') throw new Error('No active video track');
+    log('screen share: waiting for the first frame…');
+    // Alloy can return a stream before the Wayland picker has produced a frame.
+    await new Promise((resolve, reject) => {
+      video.addEventListener('loadeddata', resolve, {once: true});
+      track.addEventListener('ended', () => reject(new Error('Sharing ended before a frame arrived')), {once: true});
+      timeout = setTimeout(() => reject(new Error('No frame arrived within 60 seconds')), 60_000);
+      video.srcObject = stream;
+      video.play().catch(reject);
+    });
+    preview.width = video.videoWidth;
+    preview.height = video.videoHeight;
+    preview.getContext('2d').drawImage(video, 0, 0);
+    preview.hidden = false;
+    const surface = track.getSettings().displaySurface;
+    log(`screen share: captured ${preview.width} × ${preview.height}${surface ? ` (${surface})` : ''}; sharing stopped`);
+  } catch (e) {
+    log(`screen share: ${e.name}: ${e.message}`);
+  } finally {
+    clearTimeout(timeout);
+    stream?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+    button.disabled = false;
+  }
 }
 async function queryAll() {
   for (const n of ['geolocation', 'notifications', 'camera', 'microphone', 'clipboard-read', 'clipboard-write', 'midi', 'persistent-storage', 'screen-wake-lock', 'idle-detection'])

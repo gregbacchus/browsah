@@ -9,6 +9,7 @@ Next steps are in [../roadmap.md](../roadmap.md).
 
 | Note | Date | Question | Short answer |
 |---|---|---|---|
+| [Screen capture sources](2026-11-30-screen-capture-sources.md) | 2026-11-30 | Why does screen sharing only offer monitors? | Browsah already uses the Wayland portal, but CEF Alloy asks it for monitors only. Tabs are not portal sources. |
 | [Copying images from a page](2026-11-26-copy-page-image.md) | 2026-11-26 | Why did copying an image from a page leave the clipboard unchanged? | The page bridge only passed text to GTK. It now offers images with their original MIME types on the Wayland clipboard. |
 | [Plain-letter shortcuts](2026-11-26-page-keypress.md) | 2026-11-26 | Why might a Gmail shortcut like `e` fail? | The page saw `e` on keydown and `5` on keypress. Preserving the virtual key fixes the mismatch. |
 | [2026-11-20-teams-camera-microphone.md](2026-11-20-teams-camera-microphone.md) | 2026-11-20 | Why can camera and microphone fail in Teams although config allows them? | Probably Chromium's own state was not mirrored for them (pages that look first saw "prompt"/no devices); now mirrored. Not reproduced: no devices or Teams here. |
