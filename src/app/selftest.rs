@@ -4445,6 +4445,16 @@ async fn run_tabwidth(shell: &Rc<Shell>, r: &mut Report) {
         r.check(&format!("tab_min_width {w} gives tabs of {w} px (below libadwaita's 118 px floor)"), !now.is_empty() && least >= w && least < w + 4, || format!("narrowest {least}, {now:?}"));
         shot(&shell.window, name);
     }
+    // Narrow tabs (icon only) show their close button on hover, never wider than half the tab.
+    shell.tab_bar.probe_hover(true);
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let hovered = shell.tab_bar.probe_hover(true);
+    glib::timeout_future(Duration::from_millis(300)).await;
+    shot(&shell.window, "tabwidth-hover");
+    let bad: Vec<_> = hovered.iter().filter(|(w, c)| *w < 72 && !c.is_some_and(|c| c > 0 && c * 2 <= *w)).collect();
+    r.check("a narrow tab shows a close button on hover that is at most half the tab", !hovered.is_empty() && bad.is_empty(), || format!("{bad:?} of {hovered:?}"));
+    let hidden = shell.tab_bar.probe_hover(false);
+    r.check("a narrow tab shows no close button without hover", hidden.iter().all(|(w, c)| *w >= 72 || c.is_none()), || format!("{hidden:?}"));
     cfg.tab_min_width = None;
     shell.apply_config(&cfg);
     glib::timeout_future(Duration::from_millis(800)).await;

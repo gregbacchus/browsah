@@ -21,6 +21,9 @@ pub const DEFAULT_MIN_WIDTH: i32 = 130;
 const PINNED_WIDTH: i32 = 40;
 /// Below this width a tab shows its icon only.
 const TITLE_MIN_WIDTH: i32 = 72;
+/// The close button's size, and the side padding of a narrow (icon only) tab.
+const CLOSE_SIZE: i32 = 20;
+const NARROW_PAD: i32 = 4;
 const GAP: i32 = 5;
 
 thread_local! {
@@ -39,6 +42,8 @@ pub struct Item {
     close: gtk::Button,
     closable: Cell<bool>,
     narrow: Cell<bool>,
+    /// The pointer is over the tab (a narrow tab shows its close button only then).
+    hovered: Cell<bool>,
     handlers: RefCell<Vec<glib::SignalHandlerId>>,
 }
 
@@ -207,6 +212,21 @@ impl TabStrip {
 
     pub fn min_tab_width(&self) -> i32 {
         self.imp().min_width.get()
+    }
+
+    /// Self-test aid: pretend the pointer is over every tab (or not) and return each ordinary tab's width and its close button's
+    /// width when shown (`None` while hidden).
+    pub fn probe_hover(&self, on: bool) -> Vec<(i32, Option<i32>)> {
+        let items: Vec<Rc<Item>> = self.imp().items.borrow().clone();
+        items
+            .iter()
+            .filter(|it| !it.page.is_pinned())
+            .map(|it| {
+                it.hovered.set(on);
+                self.refresh(it);
+                (it.widget.width_request(), it.close.is_visible().then(|| it.close.width()))
+            })
+            .collect()
     }
 
     /// Hide (or show again) a page's close button: a workspace's full-size pin cannot be closed.
@@ -388,7 +408,7 @@ impl TabStrip {
         let spinner = gtk::Spinner::new();
         let title = gtk::Label::builder().hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).xalign(0.5).css_classes(["tab-title"]).build();
         let indicator = gtk::Button::builder().valign(gtk::Align::Center).css_classes(["flat", "tab-indicator"]).focusable(false).focus_on_click(false).build();
-        let close = gtk::Button::builder().valign(gtk::Align::Center).icon_name("window-close-symbolic").css_classes(["flat", "tab-close-button"]).focusable(false).focus_on_click(false).tooltip_text("Close tab").build();
+        let close = gtk::Button::builder().valign(gtk::Align::Center).child(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(16).build()).css_classes(["flat", "tab-close-button"]).focusable(false).focus_on_click(false).tooltip_text("Close tab").build();
         widget.append(&icon);
         widget.append(&spinner);
         widget.append(&indicator);
@@ -404,6 +424,7 @@ impl TabStrip {
             close,
             closable: Cell::new(!self.imp().not_closable.borrow().contains(page)),
             narrow: Cell::new(false),
+            hovered: Cell::new(false),
             handlers: RefCell::new(Vec::new()),
         });
         // Page properties
@@ -421,6 +442,22 @@ impl TabStrip {
             let (view, page) = (view.clone(), page.clone());
             move |_| view.close_page(&page)
         });
+        let motion = gtk::EventControllerMotion::new();
+        for entered in [true, false] {
+            let (weak_strip, weak_item) = (self.downgrade(), Rc::downgrade(&item));
+            let on = move || {
+                if let (Some(s), Some(it)) = (weak_strip.upgrade(), weak_item.upgrade()) {
+                    it.hovered.set(entered);
+                    s.refresh(&it);
+                }
+            };
+            if entered {
+                motion.connect_enter(move |_, _, _| on());
+            } else {
+                motion.connect_leave(move |_| on());
+            }
+        }
+        item.widget.add_controller(motion);
         item.indicator.connect_clicked({
             let (view, page) = (view.clone(), page.clone());
             move |_| view.emit_by_name::<()>("indicator-activated", &[&page])
@@ -486,7 +523,19 @@ impl TabStrip {
             None => it.icon.set_icon_name(Some("web-browser-symbolic")),
         }
         // A tab with no icon still has one when its title is hidden; with a title and no icon the space is not kept.
-        it.icon.set_visible(!loading && (icon.is_some() || narrow || pinned));
+        // A narrow tab shows its close button while hovered, taking at most half the tab's width (the icon gives way when the rest
+        // is too small for it).
+        let width = it.widget.width_request();
+        let hover_close = narrow && !pinned && it.hovered.get() && it.closable.get() && width > 0;
+        let close_w = if hover_close { (width / 2).min(CLOSE_SIZE) } else { -1 };
+        let icon_fits = !hover_close || width - 2 * NARROW_PAD - close_w - 4 >= 16;
+        it.icon.set_visible(icon_fits && !loading && (icon.is_some() || narrow || pinned));
+        it.spinner.set_visible(loading && icon_fits);
+        if narrow && !pinned {
+            it.widget.add_css_class("narrow");
+        } else {
+            it.widget.remove_css_class("narrow");
+        }
         it.widget.set_hexpand(false);
         it.icon.set_hexpand(pinned || narrow);
         it.spinner.set_hexpand(pinned || narrow);
@@ -500,7 +549,16 @@ impl TabStrip {
         }
         it.indicator.set_sensitive(page.is_indicator_activatable());
         it.indicator.set_tooltip_text(Some(page.indicator_tooltip().as_str()).filter(|t| !t.is_empty()));
-        it.close.set_visible(!pinned && it.closable.get() && !narrow);
+        it.close.set_visible(!pinned && it.closable.get() && (!narrow || hover_close));
+        if let Some(img) = it.close.child().and_then(|c| c.downcast::<gtk::Image>().ok()) {
+            img.set_pixel_size(if close_w > 0 { (close_w - 4).clamp(8, 16) } else { 16 });
+        }
+        if close_w > 0 && close_w < CLOSE_SIZE {
+            it.close.add_css_class("shrunk");
+        } else {
+            it.close.remove_css_class("shrunk");
+        }
+        it.close.set_size_request(close_w, -1);
         let tip = page.tooltip();
         let tip = tip.filter(|t| !t.is_empty()).unwrap_or_else(|| page.title());
         it.widget.set_tooltip_text(Some(tip.as_str()).filter(|t| !t.is_empty()));
@@ -639,6 +697,8 @@ fn install_css() {
          tabitem:hover { background-color: alpha(currentColor, 0.08); }\n\
          tabitem:selected { background-color: alpha(currentColor, 0.18); }\n\
          tabitem.pinned { padding: 0; }\n\
+         tabitem.narrow:not(.pinned) { padding: 0 4px; }\n\
+         tabitem button.tab-close-button.shrunk { min-width: 0; }\n\
          tabitem button { min-width: 20px; min-height: 20px; padding: 0; margin: 0; border-radius: 99px; background: none; box-shadow: none; color: inherit; }\n\
          tabitem button:hover { background-color: alpha(currentColor, 0.16); }\n\
          tabitem:not(:selected):not(:hover) button.tab-close-button { opacity: 0; }\n\
