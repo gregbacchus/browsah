@@ -3,6 +3,7 @@
 //! `crate::sweep`.
 
 use super::{gio, glib, now_secs, shell_of, tab_title, Shell, Tab};
+use super::view::BrowserView;
 use crate::sweep::Action;
 use adw::prelude::*;
 use std::rc::Rc;
@@ -72,12 +73,8 @@ pub(super) const INPUT_HOOK: &str = r#"(() => {
   for (const name of ['submit', 'reset']) addEventListener(name, () => { window.__browsahTyped = []; }, true);
 })()"#;
 
-/// What the probe asks a page: is there work that would be lost, and is media playing. Two signals count as work:
-/// text the person typed that is still in a field (`INPUT_HOOK` records where they typed; a field a script filled in, or an
-/// editor with text the person never touched, does not count), and the page's own answer to "leave this page?": its `beforeunload` handlers
-/// are run against a made-up event, without leaving, as when a tab is closed; a handler that asks for a prompt means unsaved
-/// changes. The second only counts for a page the person has used (browsers ignore the prompt of a page nobody touched).
-pub(super) const PROBE: &str = r#"(() => {
+/// Read the page's form state. Only text the person actually typed counts as unsaved (see `INPUT_HOOK`).
+const PROBE: &str = r#"(() => {
   const dirtyField = (e) => {
     if (e.tagName === 'TEXTAREA') return e.value !== e.defaultValue;
     if (e.tagName === 'SELECT') return [...e.options].some(o => o.selected !== o.defaultSelected);
@@ -92,35 +89,70 @@ pub(super) const PROBE: &str = r#"(() => {
   // Only what the person typed into counts, and only while it still holds something: not a box a script filled in, not an editor
   // whose text was there to begin with.
   const typed = (window.__browsahTyped || []).map(r => r.deref()).some(el => el && el.isConnected && dirtyField(el));
-  let asks = false;
-  try {
-    if (navigator.userActivation && navigator.userActivation.hasBeenActive) {
-      let answer = false;
-      const handler = window.onbeforeunload;
-      if (typeof handler === 'function') {
-        window.onbeforeunload = function (e) { const r = handler.call(this, e); if (r !== undefined && r !== null) answer = true; return r; };
-      }
-      const ev = new Event('beforeunload', { cancelable: true });
-      let value = '';
-      Object.defineProperty(ev, 'returnValue', { configurable: true, get() { return value; }, set(x) { value = x; answer = true; } });
-      window.dispatchEvent(ev);
-      window.onbeforeunload = typeof handler === 'function' ? handler : null;
-      asks = answer || ev.defaultPrevented;
-    }
-  } catch (e) {}
-  const playing = [...document.querySelectorAll('video, audio')].some(m => !m.paused && !m.ended && !m.muted && m.readyState > 2);
-  return JSON.stringify({ dirty: typed || asks, why: typed ? 'typed' : asks ? 'asks' : '', playing });
+  return { typed, used: navigator.userActivation.hasBeenActive };
 })()"#;
+
+/// Playback can continue while a player is muted or waiting for more data. An active Media Session
+/// also covers players that declare playback without putting a media element into the document.
+const PLAYBACK_PROBE: &str = r#"(() => {
+  if (navigator.mediaSession?.playbackState === 'playing') return true;
+  const active = root => {
+    for (const media of root.querySelectorAll('video, audio')) {
+      if (!media.paused && !media.ended && !media.error &&
+          (media.srcObject || media.currentSrc || media.networkState === HTMLMediaElement.NETWORK_LOADING)) return true;
+    }
+    for (const element of root.querySelectorAll('*')) {
+      if (element.shadowRoot && active(element.shadowRoot)) return true;
+    }
+    return false;
+  };
+  return active(document);
+})()"#;
+
+pub(super) fn probe_page(view: &BrowserView) -> (i32, i32) {
+    let state = view.cdp_eval(PROBE);
+    // Inspect registrations without firing the event. Side-effect checks prevent a page's own
+    // `getEventListeners` from running cleanup if it shadows the DevTools helper.
+    let listeners = view.cdp_inspect("!!getEventListeners(window).beforeunload?.length");
+    (state, listeners)
+}
 
 /// How long a probe has to answer before the tab is treated as unknown (and so left alone).
 const PROBE_WAIT: Duration = Duration::from_millis(1500);
 
-/// Read a probe's answer out of the DevTools result.
-pub(super) fn parse_probe(json: &str) -> Option<(bool, bool, String)> {
-    let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(json).ok()?;
-    let inner = v.get("result")?.get("value")?.as_str()?;
-    let p: serde_yaml_ng::Value = serde_yaml_ng::from_str(inner).ok()?;
-    Some((p.get("dirty")?.as_bool()?, p.get("playing")?.as_bool()?, p.get("why").and_then(|w| w.as_str()).unwrap_or("").to_owned()))
+/// Read both DevTools results. A failed inspection of an interacted-with page leaves it protected.
+pub(super) fn take_probe(view: &BrowserView, (state, listeners): (i32, i32)) -> Option<&'static str> {
+    let state = view.take_cdp_result(state);
+    let listeners = view.take_cdp_result(listeners);
+    let (true, state) = state? else { return None };
+    let listeners = listeners.as_ref().and_then(|(ok, json)| ok.then_some(json.as_str()));
+    parse_probe(&state, listeners)
+}
+
+fn parse_probe(state: &str, listeners: Option<&str>) -> Option<&'static str> {
+    let state: serde_json::Value = serde_json::from_str(state).ok()?;
+    if state.get("exceptionDetails").is_some() {
+        return None;
+    }
+    let p = state.get("result")?.get("value")?;
+    let typed = p.get("typed")?.as_bool()?;
+    let beforeunload = if !typed && p.get("used")?.as_bool()? {
+        let listeners: serde_json::Value = serde_json::from_str(listeners?).ok()?;
+        if listeners.get("exceptionDetails").is_some() {
+            return None;
+        }
+        listeners.get("result")?.get("value")?.as_bool()?
+    } else {
+        false
+    };
+    Some(if typed { "typed" } else if beforeunload { "beforeunload" } else { "" })
+}
+
+struct SweepCandidate {
+    tab: Rc<Tab>,
+    view: Rc<BrowserView>,
+    document_generation: u64,
+    probe: Option<(i32, i32)>,
 }
 
 impl Shell {
@@ -132,7 +164,9 @@ impl Shell {
         glib::timeout_add_seconds_local(30, move || match window.upgrade().and_then(|w| shell_of(&w)) {
             Some(s) => {
                 let interval = s.sweeper.borrow().as_ref().map(|r| r.interval_secs);
-                if interval.is_some_and(|i| now_secs() - s.last_pass.get() >= i) {
+                let now = now_secs();
+                if interval.is_some_and(|i| now - s.last_pass.get() >= i) {
+                    s.note_use(now);
                     s.sweep_now();
                 }
                 s.refresh_swept(); // tabs age out of the list
@@ -158,67 +192,70 @@ impl Shell {
         }
     }
 
-    /// Check the rules now: ask each live tab whether it holds unsaved input or is playing media, then
-    /// act (`sweeps_done` counts finished passes). Tabs whose probe does not answer are left alone.
+    /// Check only background tabs for unsaved work and playback. Tabs whose probe does not answer are left alone.
     pub fn sweep_now(self: &Rc<Self>) {
         if self.sweeper.borrow().is_none() {
             return;
         }
         self.last_pass.set(now_secs());
-        self.note_use(now_secs());
-        let probes: Vec<(Rc<Tab>, i32)> = self.tabs.borrow().iter().filter(|t| !t.view().is_dormant()).map(|t| (t.clone(), t.view().cdp_eval(PROBE))).collect();
+        let selected = self.tab_view.selected_page();
+        let candidates = self.tabs().into_iter().filter(|t| selected.as_ref() != Some(&t.page) && !t.parked.get() && !t.is_split()).map(|tab| {
+            let view = tab.view();
+            let document_generation = view.document_generation();
+            let probe = (!view.is_dormant()).then(|| {
+                let ids = probe_page(&view);
+                view.probe_playback(ids.0, PLAYBACK_PROBE);
+                ids
+            });
+            SweepCandidate { tab, view, document_generation, probe }
+        }).collect();
         let window = self.window.downgrade();
         glib::timeout_add_local_once(PROBE_WAIT, move || {
             if let Some(s) = window.upgrade().and_then(|w| shell_of(&w)) {
-                s.finish_sweep(probes);
+                s.finish_sweep(candidates);
             }
         });
     }
 
-    fn finish_sweep(self: &Rc<Self>, probes: Vec<(Rc<Tab>, i32)>) {
+    fn finish_sweep(self: &Rc<Self>, candidates: Vec<SweepCandidate>) {
         let Some(sweeper) = self.sweeper.borrow().clone() else { return };
-        // What the probes found. A tab that did not answer is "unknown": not swept.
-        crate::log_debug!("sweep pass in {:?}: {} tab(s), {} rule(s), {} probed", self.workspace_id(), self.tabs.borrow().len(), sweeper.rules.len(), probes.len());
-        let mut unknown = std::collections::HashSet::new();
-        for (tab, id) in &probes {
-            match tab.view().cdp_result(*id).and_then(|(ok, json)| ok.then_some(json)).and_then(|j| parse_probe(&j)) {
-                Some((dirty, playing, why)) => {
-                    tab.dirty.set(dirty);
-                    *tab.dirty_why.borrow_mut() = why;
-                    tab.playing.set(playing);
-                }
-                None => {
-                    unknown.insert(tab.uid);
-                }
-            }
-            self.mark_tab(tab);
-        }
+        crate::log_debug!("sweep pass in {:?}: {} candidate tab(s), {} rule(s)", self.workspace_id(), candidates.len(), sweeper.rules.len());
         let now = now_secs();
-        let selected = self.current();
         let mut notes = Vec::new();
         let mut closed = 0;
         let mut discarded = 0;
-        for tab in self.tabs().into_iter().filter(|t| !t.parked.get()) {
-            // The tab being looked at in any window is never swept or put to sleep (a sleeping tab wakes when it is
-            // selected, so the selected tab of a window that is out of sight stays awake too). Pinned tabs are safe from
-            // the sweep rules but may sleep: `decide` knows which rule may take them.
-            let protected = selected.as_ref().is_some_and(|s| Rc::ptr_eq(s, &tab))
-                || tab.dirty.get()
-                || tab.playing.get()
-                || tab.is_split() // two pages live in it: not swept, not put to sleep
-                || tab.state.borrow().loading
-                || unknown.contains(&tab.uid) && !tab.view().is_dormant();
+        for SweepCandidate { tab, view, document_generation, probe } in candidates {
+            let form = probe.and_then(|ids| take_probe(&view, ids));
+            let playback = probe.and_then(|ids| view.take_playback_probe(ids.0));
+            // Selection, ownership and the view can all change while waiting for results.
+            if self.tab_view.selected_page().as_ref() == Some(&tab.page)
+                || tab.parked.get() || tab.is_split() || !Rc::ptr_eq(&view, &tab.view())
+                || self.tab_for_page(&tab.page).is_none() || view.document_generation() != document_generation
+            {
+                continue;
+            }
+            if let Some(why) = form {
+                tab.dirty.set(!why.is_empty());
+                *tab.dirty_why.borrow_mut() = why.to_owned();
+            }
+            let capturing = view.is_capturing_media();
+            if let Some(playing) = playback {
+                tab.playing.set(playing || capturing);
+            } else if capturing {
+                tab.playing.set(true);
+            }
+            self.mark_tab(&tab);
+            let unknown = !view.is_dormant() && (form.is_none() || playback.is_none());
+            let protected = tab.dirty.get() || tab.playing.get() || tab.state.borrow().loading || unknown;
             let url = tab.state.borrow().address.clone();
             if protected {
                 if crate::log::enabled(crate::log::Level::Debug) {
-                    let why = if selected.as_ref().is_some_and(|s| Rc::ptr_eq(s, &tab)) {
-                        "selected"
-                    } else if tab.dirty.get() {
-                        if *tab.dirty_why.borrow() == "asks" { "the page asks before it is closed" } else { "unsaved typing in a form" }
+                    let why = if tab.dirty.get() {
+                        if *tab.dirty_why.borrow() == "beforeunload" { "the page has a beforeunload listener" } else { "unsaved typing in a form" }
+                    } else if capturing {
+                        "capturing media"
                     } else if tab.playing.get() {
                         "playing media"
-                    } else if tab.is_split() {
-                        "split into two panes"
                     } else if tab.state.borrow().loading {
                         "still loading"
                     } else {
@@ -295,11 +332,11 @@ impl Shell {
         let lucide = |icon: &crate::icons::Icon| gio::ThemedIcon::new(&self.chrome_icon_name(icon));
         if tab.dirty.get() {
             tab.page.set_indicator_icon(Some(&lucide(&crate::icons::PEN_LINE)));
-            tab.page.set_indicator_tooltip(if *tab.dirty_why.borrow() == "asks" { "The page asks before it is closed (unsaved changes): this tab will not be swept" } else { "Unsaved typing in a form: this tab will not be swept" });
+            tab.page.set_indicator_tooltip(if *tab.dirty_why.borrow() == "beforeunload" { "The page may have unsaved changes: this tab will not be swept" } else { "Unsaved typing in a form: this tab will not be swept" });
             tab.page.set_indicator_activatable(true);
         } else if tab.playing.get() {
             tab.page.set_indicator_icon(Some(&lucide(&crate::icons::VOLUME_2)));
-            tab.page.set_indicator_tooltip("Playing: this tab will not be swept");
+            tab.page.set_indicator_tooltip("Media active: this tab will not be swept");
             tab.page.set_indicator_activatable(true);
         } else if tab.group.get() != 0 {
             // A group's tab in the bar: the arrow that says it opens a list (a click anywhere on the tab does too).
@@ -388,13 +425,18 @@ mod tests {
 
     #[test]
     fn probe_answers_are_read_from_the_devtools_result() {
-        let ok = r#"{"result":{"type":"string","value":"{\"dirty\":true,\"why\":\"asks\",\"playing\":false}"}}"#;
-        assert_eq!(parse_probe(ok), Some((true, false, "asks".into())));
-        let playing = r#"{"result":{"type":"string","value":"{\"dirty\":false,\"playing\":true}"}}"#;
-        assert_eq!(parse_probe(playing), Some((false, true, String::new())));
+        let used = r#"{"result":{"type":"object","value":{"typed":false,"used":true}}}"#;
+        let listener = r#"{"result":{"type":"boolean","value":true}}"#;
+        assert_eq!(parse_probe(used, Some(listener)), Some("beforeunload"));
+        let unused = r#"{"result":{"type":"object","value":{"typed":false,"used":false}}}"#;
+        assert_eq!(parse_probe(unused, Some(listener)), Some(""));
         // An exception in the page or anything unexpected: no answer, so the tab is left alone.
-        assert_eq!(parse_probe(r#"{"result":{"type":"object","subtype":"error"},"exceptionDetails":{}}"#), None);
-        assert_eq!(parse_probe("not json at all {"), None);
-        assert_eq!(parse_probe(r#"{"result":{"type":"string","value":"nonsense"}}"#), None);
+        let exception = r#"{"result":{"type":"object","subtype":"error"},"exceptionDetails":{}}"#;
+        assert_eq!(parse_probe(used, Some(exception)), None);
+        let thrown_value = r#"{"result":{"type":"boolean","value":false},"exceptionDetails":{}}"#;
+        assert_eq!(parse_probe(used, Some(thrown_value)), None);
+        assert_eq!(parse_probe(used, None), None);
+        assert_eq!(parse_probe(exception, None), None);
+        assert_eq!(parse_probe("not json at all {", None), None);
     }
 }

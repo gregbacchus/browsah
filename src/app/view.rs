@@ -11,7 +11,7 @@ use crate::frames::{import_frame, DmabufFrame, View};
 use cef::*;
 use gtk::{gdk, glib, prelude::*};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -386,6 +386,28 @@ wrap_download_image_callback! {
 }
 
 /// State shared with CEF's thread.
+struct PlaybackProbe {
+    id: i32,
+    pending: HashSet<usize>,
+    playing: bool,
+}
+
+impl PlaybackProbe {
+    fn record(&mut self, message: &str) {
+        let mut parts = message.split(':');
+        let (Some(id), Some(frame), Some(value @ ("0" | "1")), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return };
+        if id.parse::<i32>() == Ok(self.id)
+            && let Ok(frame) = frame.parse::<usize>()
+            && self.pending.remove(&frame)
+        {
+            self.playing |= value == "1";
+        }
+    }
+}
+
+const PLAYBACK_PROBE_SOURCE: &str = "browsah://sweep-playback";
+const PLAYBACK_PROBE_PREFIX: &str = "__browsah_sweep_playback__:";
+
 struct Shared {
     id: u64,
     view: Mutex<View>,
@@ -401,6 +423,10 @@ struct Shared {
     /// DevTools method results by message id: (success, JSON text).
     cdp_results: Mutex<HashMap<i32, (bool, String)>>,
     cdp_registration: Mutex<Option<RegHandle>>,
+    playback_probe: Mutex<Option<PlaybackProbe>>,
+    /// Chromium's tab-wide state for active microphone, camera or other media capture.
+    capturing_media: AtomicBool,
+    document_generation: AtomicU64,
     /// A drag that started in the page (a `draggable` element): windowless Chromium has no system drag loop, so the pointer
     /// drives it (see `BrowserView::page_drag_move`). Set on CEF's thread, read on the GTK thread.
     page_drag: Mutex<Option<PageDrag>>,
@@ -581,6 +607,9 @@ impl Shared {
             hidden: AtomicBool::new(false),
             pending_url: Mutex::new(None),
             cdp_results: Mutex::new(HashMap::new()),
+            playback_probe: Mutex::new(None),
+            capturing_media: AtomicBool::new(false),
+            document_generation: AtomicU64::new(0),
             cdp_registration: Mutex::new(None),
             page_drag: Mutex::new(None),
             images: Mutex::new(HashMap::new()),
@@ -972,6 +1001,7 @@ wrap_load_handler! {
         // (see `sync_to_chromium`), so this page's requests reach the permission handler.
         fn on_load_start(&self, b: Option<&mut Browser>, frame: Option<&mut Frame>, transition: TransitionType) {
             if let (Some(b), Some(frame)) = (b, frame) {
+                self.shared.document_generation.fetch_add(1, Ordering::Relaxed);
                 if frame.is_main() != 0 {
                     // The transition is a source value plus qualifier flags, which is not one of the enum's variants, so read its bits.
                     // SAFETY: `TransitionType` wraps CEF's 32-bit `cef_transition_type_t`; the bits are only tested, never matched.
@@ -1012,9 +1042,21 @@ wrap_display_handler! {
     struct ViewDisplay { shared: Arc<Shared> }
 
     impl DisplayHandler {
+        fn on_media_access_change(&self, _b: Option<&mut Browser>, video: ::std::os::raw::c_int, audio: ::std::os::raw::c_int) {
+            self.shared.capturing_media.store(video != 0 || audio != 0, Ordering::Relaxed);
+        }
+
         // The copy hook's report (`COPY_HOOK`): the page's copy button wrote this text. Taken here, not logged.
-        fn on_console_message(&self, _b: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+        fn on_console_message(&self, _b: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
             let Some(text) = message.map(|m| m.to_string()) else { return 0 };
+            if let Some(report) = text.strip_prefix(PLAYBACK_PROBE_PREFIX) {
+                if source.is_some_and(|source| source.to_string() == PLAYBACK_PROBE_SOURCE)
+                    && let Some(probe) = self.shared.playback_probe.lock().unwrap().as_mut()
+                {
+                    probe.record(report);
+                }
+                return 1;
+            }
             if let Some(verdict) = text.strip_prefix(WHEEL_PREFIX) {
                 // The first answer of a pinch says who handles it.
                 let _ = self.shared.pinch_verdict.compare_exchange(0, if verdict == "1" { 1 } else { 2 }, Ordering::Relaxed, Ordering::Relaxed);
@@ -2898,6 +2940,56 @@ impl BrowserView {
 
     /// As `cdp_eval`; `gesture` runs it as if the person had just clicked (for what needs a user gesture).
     pub fn cdp_eval_as(&self, expression: &str, gesture: bool) -> i32 {
+        self.cdp_evaluate(expression, gesture, false)
+    }
+
+    /// Read page state with DevTools console helpers such as `getEventListeners`.
+    pub(super) fn cdp_inspect(&self, expression: &str) -> i32 {
+        self.cdp_evaluate(expression, false, true)
+    }
+
+    /// Read playback in each committed frame, including out-of-process and cross-origin iframes.
+    pub(super) fn probe_playback(&self, id: i32, expression: &'static str) {
+        let shared = self.shared.clone();
+        on_ui(move || {
+            let browser = shared.browser.lock().unwrap().as_ref().map(|handle| handle.0.clone());
+            let Some(browser) = browser else { return };
+            let mut identifiers = CefStringList::new();
+            browser.frame_identifiers(Some(&mut identifiers));
+            let identifiers = string_list(&mut identifiers);
+            if identifiers.is_empty() {
+                return;
+            }
+            *shared.playback_probe.lock().unwrap() = Some(PlaybackProbe { id, pending: (0..identifiers.len()).collect(), playing: false });
+            let source = CefString::from(PLAYBACK_PROBE_SOURCE);
+            for (index, identifier) in identifiers.iter().enumerate() {
+                if let Some(frame) = browser.frame_by_identifier(Some(&CefString::from(identifier.as_str()))) {
+                    let script = format!("console.info('{PLAYBACK_PROBE_PREFIX}{id}:{index}:' + Number({expression}))");
+                    frame.execute_java_script(Some(&CefString::from(script.as_str())), Some(&source), 0);
+                }
+            }
+        });
+    }
+
+    pub(super) fn take_playback_probe(&self, id: i32) -> Option<bool> {
+        let mut probe = self.shared.playback_probe.lock().unwrap();
+        if probe.as_ref()?.id != id {
+            return None;
+        }
+        let probe = probe.take()?;
+        // A positive answer is enough. To conclude there is no playback, all frames must answer.
+        (probe.playing || probe.pending.is_empty()).then_some(probe.playing)
+    }
+
+    pub(super) fn is_capturing_media(&self) -> bool {
+        self.shared.capturing_media.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn document_generation(&self) -> u64 {
+        self.shared.document_generation.load(Ordering::Relaxed)
+    }
+
+    fn cdp_evaluate(&self, expression: &str, gesture: bool, inspect: bool) -> i32 {
         let h = self.shared.host.lock().unwrap().as_ref().map(|h| HostHandle(h.0.clone()));
         let expression = expression.to_owned();
         self.shared.post_cdp(move |id| {
@@ -2908,6 +3000,10 @@ impl BrowserView {
             params.set_bool(Some(&CefString::from("awaitPromise")), 1);
             if gesture {
                 params.set_bool(Some(&CefString::from("userGesture")), 1);
+            }
+            if inspect {
+                params.set_bool(Some(&CefString::from("includeCommandLineAPI")), 1);
+                params.set_bool(Some(&CefString::from("throwOnSideEffect")), 1);
             }
             h.0.execute_dev_tools_method(id, Some(&CefString::from("Runtime.evaluate")), Some(&mut params));
         })

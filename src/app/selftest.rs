@@ -1346,8 +1346,31 @@ fn start_test_server() -> u16 {
                 "/svgfav.html" => ("200 OK", String::new(), "<!doctype html><title>SvgFav</title><link rel=icon href=/icon.svg>svg".to_owned()),
                 "/b.html" => ("200 OK", String::new(), "<!doctype html><title>Page B</title><p>b</p>".to_owned()),
                 "/probe-a.html" => ("200 OK", String::new(), "<!doctype html><title>Probe A</title><input id=a><div id=c contenteditable=true>text that was there to begin with</div><script>document.getElementById('a').value = 'filled in by a script';</script>".to_owned()),
-                "/probe-b.html" => ("200 OK", String::new(), "<!doctype html><title>Probe B</title><input id=x><script>addEventListener('beforeunload', e => { if (document.getElementById('x').value) { e.preventDefault(); e.returnValue = ''; } });</script>".to_owned()),
-                "/probe-c.html" => ("200 OK", String::new(), "<!doctype html><title>Probe C</title><input id=x><script>window.onbeforeunload = () => document.getElementById('x').value ? 'unsaved' : undefined;</script>".to_owned()),
+                "/probe-b.html" => ("200 OK", String::new(), "<!doctype html><title>Probe B</title><input id=x><script>window.cleanupCalls = 0; window.cleanup = e => { ++window.cleanupCalls; if (document.getElementById('x').value) { e.preventDefault(); e.returnValue = ''; } }; addEventListener('beforeunload', window.cleanup);</script>".to_owned()),
+                "/probe-c.html" => ("200 OK", String::new(), "<!doctype html><title>Probe C</title><input id=x><script>window.cleanupCalls = 0; window.cleanup = () => { ++window.cleanupCalls; return document.getElementById('x').value ? 'unsaved' : undefined; }; window.onbeforeunload = window.cleanup;</script>".to_owned()),
+                "/sweep-embed.html" => ("200 OK", String::new(), format!(r#"<!doctype html><title>Embedded player</title>
+<iframe id="player" allow="autoplay" src="http://127.0.0.1:{port}/sweep-player.html"></iframe>
+<script>
+  addEventListener('message', e => {{ if (e.source === player.contentWindow) document.title = 'Player ' + e.data; }});
+  window.pausePlayer = () => player.contentWindow.postMessage('pause', '*');
+</script>"#)),
+                "/sweep-player.html" => ("200 OK", String::new(), r#"<!doctype html><video muted></video><canvas></canvas>
+<script>
+  const video = document.querySelector('video');
+  const canvas = document.querySelector('canvas');
+  // Let the iframe finish loading first. The player will wait for a frame without keeping the page loading.
+  addEventListener('load', () => setTimeout(() => {
+    video.srcObject = canvas.captureStream(0);
+    video.play().catch(error => { if (error.name !== 'AbortError') parent.postMessage('could not play', '*'); });
+    parent.postMessage(`${video.paused}/${video.readyState}/${video.muted}`, '*');
+  }, 0));
+  addEventListener('message', e => {
+    if (e.source === parent && e.data === 'pause') {
+      video.pause();
+      parent.postMessage('paused', '*');
+    }
+  });
+</script>"#.to_owned()),
                 "/menus.html" => (
                     "200 OK",
                     String::new(),
@@ -2209,7 +2232,7 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     std::fs::write(
         dir.join("workspace.yaml"),
         format!(
-            "name: Sweep\nhome_page: 'http://localhost:{port}/scope.html'\nsweep:\n  enabled: true\n  interval: 1d\n  rules:\n    - name: Stale\n      match: {{ url: ['localhost/b.html*'] }}\n      idle_for: 2s\n    - name: Sleepy\n      match: {{ url: ['127.0.0.1'] }}\n      idle_for: 2s\n      action: discard\n    - name: Forms\n      match: {{ url: ['localhost/form.html'] }}\n      idle_for: 2s\n    - name: Everything\n      idle_for: 2s\ntabs:\n  pinned:\n    - url: 'http://localhost:{port}/b.html?pinned=1'\n"
+            "name: Sweep\nhome_page: 'http://localhost:{port}/scope.html'\nsweep:\n  enabled: true\n  interval: 1d\n  rules:\n    - name: Stale\n      match: {{ url: ['localhost/b.html*'] }}\n      idle_for: 2s\n    - name: Sleepy\n      match: {{ url: ['127.0.0.1'] }}\n      idle_for: 2s\n      action: discard\n    - name: Forms\n      match: {{ url: ['localhost/form.html'] }}\n      idle_for: 2s\n    - name: Recording\n      match: {{ url: ['localhost/sweep-embed.html'] }}\n      idle_for: 2s\n      action: discard\n    - name: Everything\n      idle_for: 2s\ntabs:\n  pinned:\n    - url: 'http://localhost:{port}/b.html?pinned=1'\n"
         ),
     )
     .expect("workspace.yaml");
@@ -2221,16 +2244,36 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     let ok = wait_until(15_000, || find().is_some_and(|s| s.current().is_some_and(|t| t.state.borrow().title == "Page B" && !t.state.borrow().loading))).await;
     r.check("a workspace with sweeping rules opens", ok, || "not open".into());
     let Some(sw) = find() else { return };
-    r.check("its rules are loaded", sw.sweeper.borrow().as_ref().is_some_and(|s| s.rules.len() == 4), || format!("{:?}", sw.sweeper.borrow()));
+    r.check("its rules are loaded", sw.sweeper.borrow().as_ref().is_some_and(|s| s.rules.len() == 5), || format!("{:?}", sw.sweeper.borrow()));
     let pinned = sw.tabs().into_iter().find(|t| t.page.is_pinned());
     r.check("the workspace has its pinned tab", pinned.is_some(), || "no pinned tab".into());
     let home = sw.open_tab(&format!("http://localhost:{port}/scope.html"), true);
     let _ = wait_until(15_000, || home.state.borrow().title == "Scope test").await;
     let stale = sw.open_tab(&format!("http://localhost:{port}/b.html?stale=1"), true);
     let sleepy = sw.open_tab(&format!("http://127.0.0.1:{port}/b.html?sleepy=1"), true);
+    let recording = sw.open_tab(&format!("http://localhost:{port}/sweep-embed.html"), true);
     let form = sw.open_tab(&format!("http://localhost:{port}/form.html"), true);
     let ok = wait_until(20_000, || [&stale, &sleepy, &form].iter().all(|t| !t.state.borrow().loading && !t.state.borrow().title.is_empty())).await;
     r.check("the tabs to sweep load", ok, || "not loaded".into());
+    let buffering = wait_until(5_000, || {
+        let state = recording.state.borrow();
+        !state.loading && state.title == "Player false/0/true"
+    }).await;
+    r.check("a muted player in a cross-origin iframe starts buffering", buffering, || recording.state.borrow().title.clone());
+    // The fake device flag is passed explicitly when exercising the CEF capture callback.
+    let fake_media = std::env::args().any(|arg| arg == "--use-fake-device-for-media-stream");
+    let call = if fake_media {
+        let call = sw.open_tab(&format!("http://localhost:{port}/b.html?call=1"), true);
+        let _ = wait_until(10_000, || !call.state.borrow().loading && call.state.borrow().title == "Page B").await;
+        let permissions = serde_yaml_ng::from_str("sites:\n  - match: [localhost]\n    microphone: allow\n").expect("test microphone permission");
+        call.view().set_permissions(permissions);
+        let capture = eval_string(&call, "navigator.mediaDevices.getUserMedia({audio:true}).then(stream => { window.callStream = stream; return 'ready'; }, error => String(error))").await;
+        let active = wait_until(5_000, || call.view().is_capturing_media()).await;
+        r.check("CEF reports a microphone-only call without a player", capture.as_deref() == Some("ready") && active, || format!("{capture:?}, active={active}"));
+        Some(call)
+    } else {
+        None
+    };
     // Type into the form for real (a value a script puts in a box is not counted), then look at the home tab so nothing else is selected.
     sw.tab_view.set_selected_page(&form.page);
     glib::timeout_future(Duration::from_millis(1500)).await;
@@ -2241,6 +2284,8 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     glib::timeout_future(Duration::from_millis(400)).await;
     sw.tab_view.set_selected_page(&home.page);
     glib::timeout_future(Duration::from_millis(3500)).await; // idle for longer than the rules' 2 s
+    d.click(300.0, 300.0);
+    let _ = eval_string(&home, "window.probeReads = 0; Object.defineProperty(window, '__browsahTyped', {get() { ++window.probeReads; return []; }}); 'ok'").await;
 
     let before = sw.tab_count();
     sw.sweep_now();
@@ -2256,10 +2301,21 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     r.check("the marker on a tab with typed input can be hovered and says why", indicator.as_ref().is_some_and(|w| w.can_target()) && form.page.is_indicator_activatable() && form.page.indicator_tooltip().contains("Unsaved typing"), || format!("{:?} {:?}", indicator.as_ref().map(|w| w.can_target()), form.page.indicator_tooltip()));
     r.check("and uses the pen-line icon", form.page.indicator_icon().is_some_and(|i| i.to_string().is_some_and(|n| n.contains("pen-line"))), || format!("{:?}", form.page.indicator_icon().map(|i| i.to_string())));
     r.check("the tab being looked at is never swept", sw.tabs().iter().any(|t| t.uid == home.uid), || "home swept".into());
+    let reads = eval_string(&home, "String(window.probeReads)").await;
+    r.check("the selected page is never probed", reads.as_deref() == Some("0"), || format!("state read {reads:?} times"));
+    r.check("background buffering in a muted cross-origin player protects the tab", sw.tabs().iter().any(|t| t.uid == recording.uid) && !recording.view().is_dormant() && recording.playing.get(), || format!("playing={}, notes={:?}", recording.playing.get(), sw.last_sweep_notes()));
     r.check("a pinned tab is never swept, however idle (a rule matches every tab)", pinned.as_ref().is_some_and(|p| sw.tabs().iter().any(|t| t.uid == p.uid)), || "pinned tab swept".into());
 
     // The same in the real closing path: the page is asked first (the self-test otherwise closes at once), as when you use it.
     super::prompts::set_ui_test(false);
+    let _ = eval_string(&recording, "window.pausePlayer(); 'ok'").await;
+    let paused = wait_until(5_000, || recording.state.borrow().title == "Player paused").await;
+    if let Some(call) = &call {
+        r.check("background microphone capture protects the tab", sw.tabs().iter().any(|t| t.uid == call.uid) && call.playing.get(), || format!("capturing={}, notes={:?}", call.view().is_capturing_media(), sw.last_sweep_notes()));
+        let _ = eval_string(call, "window.callStream.getTracks().forEach(track => track.stop()); 'ok'").await;
+        let stopped = wait_until(5_000, || !call.view().is_capturing_media()).await;
+        r.check("CEF clears the capture state when the call stops", stopped, || "capture still active".into());
+    }
     let plain = sw.open_tab(&format!("http://localhost:{port}/b.html?async=1"), false);
     let unl = sw.open_tab(&format!("http://localhost:{port}/unload.html"), false);
     let ok = wait_until(20_000, || [&plain, &unl].iter().all(|t| !t.state.borrow().loading && !t.state.borrow().title.is_empty())).await;
@@ -2271,6 +2327,10 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     let ok = wait_until(15_000, || sw.sweeps_done() == 2).await;
     r.check("a second sweep runs", ok, || "no sweep".into());
     let ok = wait_until(8_000, || !sw.tabs().iter().any(|t| t.uid == plain.uid || t.uid == unl.uid)).await;
+    r.check("pausing the background player makes it eligible again", paused && recording.view().is_dormant(), || format!("paused={paused}, notes={:?}", sw.last_sweep_notes()));
+    if let Some(call) = &call {
+        r.check("a finished call becomes eligible again", !sw.tabs().iter().any(|t| t.uid == call.uid), || format!("{:?}", sw.last_sweep_notes()));
+    }
     r.check("tabs the page is asked about first are really closed, not left blank", ok, || {
         format!("{} tabs (was {before}); left: {:?}", sw.tab_count(), sw.tabs().iter().filter(|t| t.uid == plain.uid || t.uid == unl.uid).map(|t| (t.state.borrow().address.clone(), t.state.borrow().title.clone())).collect::<Vec<_>>())
     });
@@ -5760,17 +5820,16 @@ fn find_button_by_tooltip_prefix(root: &gtk::Widget, prefix: &str) -> Option<gtk
 }
 
 /// The sweep's probe: what counts as unsaved work. Typing the person did counts while it is still in the box; a box a script filled
-/// in, an editor's own text and a page nobody touched do not; a page whose `beforeunload` handler asks for a prompt counts once the
-/// page has been used (both the event-listener and the `onbeforeunload` forms).
+/// in and an editor's own text do not. A `beforeunload` registration counts after the page has been used, without running the listener.
 async fn run_probe(shell: &Rc<Shell>, r: &mut Report) {
     let st = &shell.state();
     let d = Driver { shell };
     let v = &shell.view();
     let port = start_test_server();
     let probe = || async move {
-        let id = v.cdp_eval(super::sweep::PROBE);
-        let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
-        v.cdp_result(id).and_then(|(ok, json)| ok.then_some(json)).and_then(|j| super::sweep::parse_probe(&j))
+        let ids = super::sweep::probe_page(v);
+        let _ = wait_until(5_000, || v.cdp_result(ids.0).is_some() && v.cdp_result(ids.1).is_some()).await;
+        super::sweep::take_probe(v, ids)
     };
     let go = |name: &str, title: &str| {
         let (name, title) = (name.to_owned(), title.to_owned());
@@ -5790,37 +5849,44 @@ async fn run_probe(shell: &Rc<Shell>, r: &mut Report) {
     let ok = go("probe-a.html", "Probe A").await;
     r.check("the probe test page loads", ok, || st.borrow().title.clone());
     let p = probe().await;
-    r.check("a box a script filled in and an editor's own text are not unsaved work", p.as_ref().is_some_and(|p| !p.0), || format!("{p:?}"));
+    r.check("a box a script filled in and an editor's own text are not unsaved work", p == Some(""), || format!("{p:?}"));
     d.click(30.0, 20.0);
     d.type_str("abc");
     glib::timeout_future(Duration::from_millis(400)).await;
     let p = probe().await;
-    r.check("text the person typed is", p.as_ref().is_some_and(|p| p.0 && p.2 == "typed"), || format!("{p:?}"));
+    r.check("text the person typed is", p == Some("typed"), || format!("{p:?}"));
     let id = v.cdp_eval("document.getElementById('a').value = ''; 'ok'");
     let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
     let p = probe().await;
-    r.check("until the box is empty again", p.as_ref().is_some_and(|p| !p.0), || format!("{p:?}"));
+    r.check("until the box is empty again", p == Some(""), || format!("{p:?}"));
     // The same page again: the typing is forgotten with the page.
     d.type_str("x");
     let ok = go("probe-a.html", "Probe A").await;
     let p = probe().await;
-    r.check("a reloaded page has no typing to protect", ok && p.as_ref().is_some_and(|p| !p.0), || format!("{p:?}"));
+    r.check("a reloaded page has no typing to protect", ok && p == Some(""), || format!("{p:?}"));
 
     for (page, title, what) in [("probe-b.html", "Probe B", "an event listener"), ("probe-c.html", "Probe C", "onbeforeunload")] {
         let ok = go(page, title).await;
         let id = v.cdp_eval("document.getElementById('x').value = 'draft'; 'ok'");
         let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
         let p = probe().await;
-        r.check(&format!("a page with {what} that asks, but nobody has used it, is not counted"), ok && p.as_ref().is_some_and(|p| !p.0), || format!("{p:?}"));
+        r.check(&format!("{what} is ignored before user interaction"), ok && p == Some(""), || format!("{p:?}"));
         d.click(300.0, 300.0); // use the page (the box holds a script's text, which is not typing)
         glib::timeout_future(Duration::from_millis(300)).await;
         let p = probe().await;
-        r.check(&format!("once used, a page whose {what} handler asks counts"), p.as_ref().is_some_and(|p| p.0 && p.2 == "asks"), || format!("{p:?}"));
-        let id = v.cdp_eval("document.getElementById('x').value = ''; 'ok'");
+        r.check(&format!("after user interaction, {what} protects the tab"), p == Some("beforeunload"), || format!("{p:?}"));
+        let calls = eval_view(v, "String(window.cleanupCalls)").await;
+        r.check(&format!("the probe leaves {what} cleanup untouched"), calls.as_deref() == Some("0"), || format!("cleanup ran {calls:?} times"));
+        let id = v.cdp_eval("removeEventListener('beforeunload', window.cleanup); window.onbeforeunload = null; 'ok'");
         let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
         let p = probe().await;
-        r.check(&format!("and not once the handler stops asking ({what})"), p.as_ref().is_some_and(|p| !p.0), || format!("{p:?}"));
+        r.check(&format!("the tab is eligible once {what} is removed"), p == Some(""), || format!("{p:?}"));
     }
+
+    let _ = eval_view(v, "window.getEventListeners = () => { ++window.cleanupCalls; return {}; }; 'ok'").await;
+    let p = probe().await;
+    let calls = eval_view(v, "String(window.cleanupCalls)").await;
+    r.check("a page cannot run cleanup by shadowing the DevTools helper", p.is_none() && calls.as_deref() == Some("0"), || format!("{p:?}, cleanup calls={calls:?}"));
 }
 
 /// The address bar and the selected tab stand out from a strongly coloured header (purple, yellow, navy): looked at with

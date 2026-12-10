@@ -111,7 +111,7 @@ pub struct Tab {
     created: std::cell::Cell<i64>,
     /// What the last probe found: unsaved form input, playing media, and the input count then.
     dirty: std::cell::Cell<bool>,
-    /// Why the page counts as having unsaved work (`typed`: the person typed in a form; `asks`: its beforeunload handler asks).
+    /// Why the page may have unsaved work (`typed`: the person typed in a form, `beforeunload`: a listener is registered).
     dirty_why: RefCell<String>,
     playing: std::cell::Cell<bool>,
     input_seen: std::cell::Cell<u64>,

@@ -9,6 +9,7 @@ Next steps are in [../roadmap.md](../roadmap.md).
 
 | Note | Date | Question | Short answer |
 |---|---|---|---|
+| [Sweep page cleanup](2026-12-10-sweep-page-cleanup.md) | 2026-12-10 | Could a sweep interrupt media in a tab that stays open? | The probe dispatched `beforeunload` in live pages. It now inspects listener registrations without dispatching the event. |
 | [Screen capture sources](2026-11-30-screen-capture-sources.md) | 2026-11-30 | Can screen sharing offer windows as well as monitors? | Browsah widens CEF Alloy’s request when the Wayland portal supports both. Tabs are not portal sources. |
 | [Copying images from a page](2026-11-26-copy-page-image.md) | 2026-11-26 | Why did copying an image from a page leave the clipboard unchanged? | The page bridge only passed text to GTK. It now offers images with their original MIME types on the Wayland clipboard. |
 | [Plain-letter shortcuts](2026-11-26-page-keypress.md) | 2026-11-26 | Why might a Gmail shortcut like `e` fail? | The page saw `e` on keydown and `5` on keypress. Preserving the virtual key fixes the mismatch. |
