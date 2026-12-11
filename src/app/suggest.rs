@@ -44,11 +44,11 @@ impl Popup {
 
 fn row_for(s: &Suggestion) -> gtk::ListBoxRow {
     let kind = match s.kind {
-        Kind::Bookmark => "\u{2605} ",
-        Kind::Tab => "\u{25a1} ",
-        Kind::History => "",
+        Kind::Bookmark => "star",
+        Kind::Tab => "app-window",
+        Kind::History => "rotate-ccw-clock",
     };
-    let title = gtk::Label::builder().label(format!("{kind}{}", if s.title.is_empty() { &s.url } else { &s.title })).halign(gtk::Align::Start).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    let title = gtk::Label::builder().label(if s.title.is_empty() { &s.url } else { &s.title }).halign(gtk::Align::Start).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     let url = gtk::Label::builder().label(&s.url).halign(gtk::Align::Start).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
     url.add_css_class("dim-label");
     url.add_css_class("caption");
@@ -56,9 +56,9 @@ fn row_for(s: &Suggestion) -> gtk::ListBoxRow {
     text.append(&title);
     text.append(&url);
     let b = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_top(4).margin_bottom(4).margin_start(8).margin_end(8).build();
-    if let Some(icon) = super::favicon::small_image(&s.url) {
-        b.append(&icon);
-    }
+    let favicon = super::favicon::small_image(&s.url).map(gtk::Image::upcast).unwrap_or_else(|| super::menu::icon_widget(None));
+    b.append(&favicon);
+    b.append(&super::menu::icon_widget(Some(kind)));
     b.append(&text);
     gtk::ListBoxRow::builder().child(&b).focusable(false).build()
 }

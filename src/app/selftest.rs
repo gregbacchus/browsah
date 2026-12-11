@@ -5240,24 +5240,51 @@ async fn run_favicon(shell: &Rc<Shell>, r: &mut Report) {
     // The same icon in lists: address-bar suggestions, the bookmark bar.
     let known = format!("http://localhost:{port}/fav.html");
     r.check("the list helpers find the site's icon (and none for an unknown site)", super::favicon::small_image(&known).is_some() && super::favicon::small_image("http://unknown.invalid/x").is_none(), || String::new());
+    let check_suggestion_icons = |r: &mut Report, title: &str, kind: crate::icons::Icon| {
+        let popup = ws.suggestion_popover();
+        let row = find_label(popup.upcast_ref(), &known).and_then(|label| label.ancestor(gtk::ListBoxRow::static_type()));
+        let name = crate::icons::name(&kind);
+        let mut has_favicon = false;
+        let mut has_kind_icon = false;
+        let mut child = row.as_ref().and_then(|row| row.first_child()).and_then(|content| content.first_child());
+        while let Some(widget) = child {
+            if let Some(image) = widget.downcast_ref::<gtk::Image>() {
+                has_favicon |= image.paintable().is_some() && image.icon_name().is_none();
+                has_kind_icon |= image.icon_name().as_deref() == Some(name.as_str());
+            }
+            child = widget.next_sibling();
+        }
+        let text = row.as_ref().and_then(first_label_text);
+        r.check(&format!("the {title} suggestion keeps its title and shows both icons"), text.as_deref() == Some(title) && has_favicon && has_kind_icon,
+            || format!("title {text:?}, favicon {has_favicon}, {name} {has_kind_icon}"));
+    };
+    ws.window.present();
+    let _ = wait_until(5_000, || ws.window.is_active()).await;
+    ws.entry.grab_focus();
+    ws.entry.set_text(&known);
+    let _ = wait_until(5_000, || ws.suggestion_urls().contains(&known)).await;
+    glib::timeout_future(Duration::from_millis(400)).await;
+    check_suggestion_icons(r, "Fav", crate::icons::APP_WINDOW);
+    check_no_bold(r, "the suggestions popup", ws.suggestion_popover());
+    shot(ws.suggestion_popover(), "tab-suggestion");
+    ws.entry.set_text("");
     if let Some(st) = super::store() {
         let _ = st.add_bookmark("fv1", &known, "Fav page");
-    }
-    ws.rebuild_bookmarks();
-    glib::timeout_future(Duration::from_millis(600)).await;
-    // The site's own icon is a picture (a texture); the fallback is a named theme icon.
-    let favicon_lead = bookmark_rows(&ws).first().and_then(|b| b.child()).and_then(|row| row.first_child()).and_downcast::<gtk::Image>().is_some_and(|i| i.icon_name().is_none() && i.paintable().is_some());
-    r.check("a bookmark in the bookmarks menu shows the site's icon", favicon_lead, || "no icon".into());
-    shot(&ws.window, "favicon-bookmarks");
-    if let Some(st) = super::store() {
         let _ = st.record_visit(None, &known, "Fav page", 1_700_000_000);
     }
     ws.entry.grab_focus();
     ws.entry.set_text("fav page");
     let _ = wait_until(5_000, || ws.suggestion_urls().contains(&known)).await;
     glib::timeout_future(Duration::from_millis(400)).await;
+    check_suggestion_icons(r, "Fav page", crate::icons::STAR);
     shot(ws.suggestion_popover(), "favicon-suggestions");
     ws.entry.set_text("");
+    ws.rebuild_bookmarks();
+    glib::timeout_future(Duration::from_millis(600)).await;
+    // The site's own icon is a picture (a texture); the fallback is a named theme icon.
+    let favicon_lead = bookmark_rows(&ws).first().and_then(|b| b.child()).and_then(|row| row.first_child()).and_downcast::<gtk::Image>().is_some_and(|i| i.icon_name().is_none() && i.paintable().is_some());
+    r.check("a bookmark in the bookmarks menu shows the site's icon", favicon_lead, || "no icon".into());
+    shot(&ws.window, "favicon-bookmarks");
     r.check("a restored, sleeping tab shows the site's remembered icon at once", sleeping.as_ref().is_some_and(|t| t.favicon.borrow().is_some() && t.page.icon().is_some() && !t.state.borrow().ready), || format!("{:?}", sleeping.map(|t| (t.favicon.borrow().is_some(), t.page.icon().is_some()))));
     for x in super::windows() {
         if !Rc::ptr_eq(&x, shell) {
