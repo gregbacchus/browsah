@@ -303,12 +303,13 @@ impl Shell {
                 self.show_page_menu(&p.view, req, false);
             }
             ViewEvent::Address(a) => {
-                p.state.borrow_mut().address = a.clone();
                 self.restore_site_zoom_of(&p.view, &a);
+                p.state.borrow_mut().set_address(a);
                 p.view.apply_zoom();
             }
             ViewEvent::Title(t) => p.state.borrow_mut().title = t,
-            ViewEvent::NavStart { .. } | ViewEvent::Favicon(_) | ViewEvent::CloseCancelled => {}
+            ViewEvent::NavStart { .. } | ViewEvent::Favicon(_) => {}
+            ViewEvent::CloseCancelled => p.state.borrow_mut().pending_address = None,
             ViewEvent::Loading { loading, can_back, can_forward } => {
                 if !loading {
                     p.view.refocus();
@@ -318,13 +319,18 @@ impl Shell {
                 if s.loading && !loading {
                     s.load_cycles += 1;
                 }
+                if !loading {
+                    s.pending_address = None;
+                }
                 s.loading = loading;
                 s.can_back = can_back;
                 s.can_forward = can_forward;
             }
             ViewEvent::Crashed(why) => {
                 eprintln!("browsah: the split pane's renderer ended: {why}");
-                p.state.borrow_mut().crashed = true;
+                let mut s = p.state.borrow_mut();
+                s.crashed = true;
+                s.pending_address = None;
             }
             // The page closed itself (`window.close()`) or Chromium closed it: the pane goes.
             ViewEvent::Closed => {

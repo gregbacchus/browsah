@@ -35,6 +35,7 @@ Wayland is a hard requirement and is met.
 | **Use the profile palette and Wayland identity for DevTools** | Chromium still owns the native frame. See [DevTools appearance](devtools-branding.md). |
 | **Update web app metadata on request** | Verify the manifest identity and keep local edits. See [web app manifest updates](webapp-manifest-updates.md). |
 | **Test the painted theme of Chromium connection errors** | The built-in error page painted dark and light in the focused test. See [Chromium error page theme](chromium-error-page-theme.md). |
+| **Show submitted URLs during navigation** | Keep the destination in the address bar and reconcile it with Chromium's visible entry when loading ends, including on a connection error. See [address bar during navigation](2026-12-12-address-bar-navigation.md). |
 | **One CEF browser per tab; hide background tabs (`was_hidden`)** | Hidden tabs cost ~0 W and ~0 CPU; only memory (~45 MB each here) | [multi-tab](cef-multi-tab-cost.md) ; built in the app ([tabs](browser-tabs.md)) |
 | **Inspect `beforeunload` listeners during tab sweeping** | A synthetic event can run cleanup in the selected tab while it is still open | [Sweep page cleanup](2026-12-10-sweep-page-cleanup.md) |
 | **Show the pen for detected edits in the current document** | A leave handler alone can exist on a clean page. A committed reload clears the previous document's badge. | [Unsaved-work badge](2026-12-12-unsaved-work-badge.md) |

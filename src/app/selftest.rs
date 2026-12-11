@@ -318,6 +318,43 @@ async fn run(shell: &Rc<Shell>, r: &mut Report, accel: bool) {
         let _ = wait_until(15_000, title_is("Page B")).await;
         r.check("text being typed survives a page navigation", shell.entry.text() == "half-typed", || shell.entry.text().to_string());
 
+        let port = start_test_server();
+        let target = format!("http://127.0.0.1:{port}/slow-redirect");
+        shell.entry.grab_focus();
+        shell.entry.set_text(target.strip_prefix("http://").unwrap());
+        shell.entry.emit_by_name::<()>("activate", &[]);
+        r.check("Enter immediately shows the resolved address", shell.entry.text() == target, || shell.entry.text().to_string());
+        let loading = wait_until(5_000, || st.borrow().loading).await;
+        shell.view().widget.grab_focus();
+        r.check("address bar shows the destination while waiting for a response",
+            loading && st.borrow().address == b_url && shell.entry.text() == target,
+            || format!("entry={:?}, state={:?}", shell.entry.text(), st.borrow()));
+        let redirected = format!("http://127.0.0.1:{port}/b.html");
+        let ok = wait_until(10_000, || !st.borrow().loading && st.borrow().address == redirected).await;
+        r.check("address bar shows the final redirected URL", ok && shell.entry.text() == redirected, || shell.entry.text().to_string());
+
+        let before = st.borrow().load_cycles;
+        shell.entry.set_text(&target);
+        shell.entry.emit_by_name::<()>("activate", &[]);
+        let loading = wait_until(5_000, || st.borrow().loading).await;
+        let _ = WidgetExt::activate_action(&shell.window, "win.stop", None);
+        let stopped = wait_until(5_000, || st.borrow().load_cycles > before).await;
+        r.check("stopping a pending navigation restores the current page's address",
+            loading && stopped && shell.entry.text() == redirected,
+            || format!("entry={:?}, state={:?}", shell.entry.text(), st.borrow()));
+
+        let refused = std::net::TcpListener::bind("127.0.0.1:0").expect("unused local port");
+        let failed = format!("http://{}/", refused.local_addr().expect("local address"));
+        drop(refused);
+        let before = st.borrow().load_cycles;
+        shell.entry.set_text(&failed);
+        shell.entry.emit_by_name::<()>("activate", &[]);
+        let ok = wait_until(10_000, || st.borrow().load_cycles > before).await;
+        let tab = shell.current().expect("tab");
+        let protocol = eval_string(&tab, "location.protocol").await;
+        r.check("address bar shows the failed URL on Chromium's network error page",
+            ok && protocol.as_deref() == Some("chrome-error:") && shell.entry.text() == failed,
+            || format!("entry={:?}, protocol={protocol:?}, state={:?}", shell.entry.text(), st.borrow()));
     }
 
     if wants("input") {
@@ -1331,6 +1368,10 @@ fn start_test_server() -> u16 {
                 "/find.html" => ("200 OK", String::new(), "<!doctype html><title>Find test</title><p>one needle here</p><p>another Needle there</p><p>and a third needle</p>".to_owned()),
                 "/white.html" => ("200 OK", String::new(), "<!doctype html><title>White</title><body style=\"background:#fff;color:#000\">white page".to_owned()),
                 "/tall.html" => ("200 OK", String::new(), "<!doctype html><title>Tall</title><body style=\"background:#fff;color:#000;margin:0\"><div style=\"height:3000px\">tall page <button>button</button> <input value=text></div>".to_owned()),
+                "/slow-redirect" => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    ("302 Found", "Location: /b.html\r\n".to_owned(), String::new())
+                }
                 "/go" => {
                     // A redirector: a 302 to the address in `to`.
                     let to = req.split_whitespace().nth(1).and_then(|t| t.split("to=").nth(1)).unwrap_or("").split('&').next().unwrap_or("").replace("%3A", ":").replace("%2F", "/");
@@ -1839,7 +1880,7 @@ async fn run_routing(shell: &Rc<Shell>, r: &mut Report) {
     // ra: links to 127.0.0.1 from its tabs go to workspace rb.
     std::fs::write(
         profile.workspaces_dir().join("ra/workspace.yaml"),
-        format!("name: A\nhome_page: 'http://localhost:{port}/scope.html'\nrouting:\n  rules:\n    - name: to b\n      match: {{ url: ['127.0.0.1'] }}\n      open: workspace:rb\n"),
+        format!("name: A\nhome_page: 'http://localhost:{port}/scope.html'\nrouting:\n  rules:\n    - name: to b\n      match: {{ url: ['127.0.0.1'] }}\n      open: workspace:rb\n    - match: {{ url: ['localhost/blocked'], kind: [typed] }}\n      open: block\n"),
     )
     .expect("ra");
     std::fs::write(profile.workspaces_dir().join("rb/workspace.yaml"), "name: B\n").expect("rb");
@@ -1857,6 +1898,11 @@ async fn run_routing(shell: &Rc<Shell>, r: &mut Report) {
     r.check("workspace A opens on its home page", ok, || "not open".into());
     let Some(ra) = find("ra") else { return };
     glib::timeout_future(Duration::from_millis(800)).await;
+    let original = ra.entry.text();
+    ra.entry.set_text(&format!("http://localhost:{port}/blocked"));
+    ra.entry.emit_by_name::<()>("activate", &[]);
+    let ok = wait_until(5_000, || ra.entry.text() == original).await;
+    r.check("a blocked address-bar navigation restores the source address", ok, || ra.entry.text().to_string());
     let d = Driver { shell: &ra };
 
     // A clicked link: routed to workspace rb; the tab in ra stays where it was.
@@ -3661,12 +3707,15 @@ async fn run_jsdialog(shell: &Rc<Shell>, r: &mut Report) {
     // "Leave site?": a page with a beforeunload handler (and a click on it) is asked before it is left.
     view.cdp_eval_as("addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; }); 1", true);
     glib::timeout_future(Duration::from_millis(300)).await;
-    view.navigate(&format!("http://localhost:{port}/a.html"));
+    let original = shell.entry.text();
+    shell.entry.set_text(&format!("http://localhost:{port}/a.html"));
+    shell.entry.emit_by_name::<()>("activate", &[]);
     let ok = wait_until(10_000, || shell.pending_js_dialog().is_some()).await;
     r.check("leaving a page with a beforeunload handler asks first", ok && shell.pending_js_dialog().is_some_and(|q| matches!(q.kind, super::view::JsDialogKind::BeforeUnload { .. })), || format!("{:?}", shell.pending_js_dialog()));
     shell.answer_pending_js_dialog(false, "");
     glib::timeout_future(Duration::from_millis(500)).await;
     r.check("choosing Stay keeps the page", st.borrow().title == "typed:null", || st.borrow().title.clone());
+    r.check("choosing Stay restores the current page's address", shell.entry.text() == original, || shell.entry.text().to_string());
 
     // Closing a tab whose page has unsaved changes asks first (shown for real here, not held).
     super::prompts::set_ui_test(false);
@@ -6050,6 +6099,9 @@ async fn run_split(shell: &Rc<Shell>, r: &mut Report) {
     r.check("typing an address navigates the focused (left) pane only", ok && right().is_some_and(|p| p.state.borrow().address.ends_with("/b.html")), || format!("{:?} {:?}", tab.state.borrow().address, right().map(|p| p.state.borrow().address.clone())));
     shell.focus_pane(&tab, Side::Right);
     shell.go(&page("a.html"));
+    r.check("the focused right pane shows its submitted address immediately",
+        shell.entry.text() == page("a.html") && tab.state.borrow().address.ends_with("/child.html"),
+        || shell.entry.text().to_string());
     let ok = wait_until(15_000, || right().is_some_and(|p| p.state.borrow().address.ends_with("/a.html") && !p.state.borrow().loading)).await;
     r.check("typing an address navigates the focused (right) pane only", ok && tab.state.borrow().address.ends_with("/child.html"), || format!("{:?} {:?}", tab.state.borrow().address, right().map(|p| p.state.borrow().address.clone())));
     let _ = WidgetExt::activate_action(&shell.window, "win.back", None);

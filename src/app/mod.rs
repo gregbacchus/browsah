@@ -53,6 +53,8 @@ use view::{BrowserView, ViewEvent};
 pub struct State {
     pub ready: bool,
     pub address: String,
+    /// The submitted address shown in the entry while this pane waits for Chromium.
+    pending_address: Option<String>,
     pub title: String,
     pub loading: bool,
     pub can_back: bool,
@@ -66,6 +68,17 @@ pub struct State {
     pub fell_back: bool,
     /// The renderer died; the tab shows a "crashed" page until it loads something again.
     pub crashed: bool,
+}
+
+impl State {
+    fn entry_address(&self) -> &str {
+        address_text(self.pending_address.as_deref().unwrap_or(&self.address))
+    }
+
+    fn set_address(&mut self, address: String) {
+        self.address = address;
+        self.pending_address = None;
+    }
 }
 
 /// One tab: a browser view, what it last told the shell, and its page in the tab bar.
@@ -1236,6 +1249,8 @@ impl Shell {
             if std::env::var_os("BROWSAH_DEBUG").is_some() {
                 eprintln!("browsah: address bar {text:?} -> {url:?}");
             }
+            t.focused_state().borrow_mut().pending_address = Some(url.clone());
+            self.set_entry_text(address_text(&url));
             t.focused_view().navigate(&url);
         }
     }
@@ -1252,7 +1267,7 @@ impl Shell {
         let (state, left) = (tab.focused_state(), tab.focused_side() == split::Side::Left);
         let s = state.borrow();
         if !self.editing.get() {
-            self.set_entry_text(address_text(&s.address));
+            self.set_entry_text(s.entry_address());
         }
         let page_title = if s.title.is_empty() && address_text(&s.address).is_empty() { "browsah".to_owned() } else { tab_title(&s) };
         self.window.set_title(Some(&match &self.workspace {
@@ -1416,7 +1431,9 @@ impl Shell {
         }
         let url = {
             let s = tab.state.borrow();
-            if !s.address.is_empty() {
+            if let Some(address) = &s.pending_address {
+                address.clone()
+            } else if !s.address.is_empty() {
                 s.address.clone()
             } else if !tab.first_url.borrow().is_empty() {
                 tab.first_url.borrow().clone() // the page had not reported an address yet: not a blank tab
@@ -1714,6 +1731,7 @@ impl Shell {
                 }
             }
             ViewEvent::CloseCancelled => {
+                tab.state.borrow_mut().pending_address = None;
                 let page = tab.page.clone();
                 let was = self.closing.borrow().iter().any(|p| p == &page);
                 if was {
@@ -1770,7 +1788,11 @@ impl Shell {
             ViewEvent::Crashed(why) => {
                 eprintln!("browsah: a page's renderer ended: {why}");
                 self.clear_sweep_status(tab);
-                tab.state.borrow_mut().crashed = true;
+                {
+                    let mut s = tab.state.borrow_mut();
+                    s.crashed = true;
+                    s.pending_address = None;
+                }
                 tab.sad.set_description(Some(&why));
                 tab.sad.set_visible(true);
                 tab.view().widget.set_visible(false);
@@ -1781,7 +1803,7 @@ impl Shell {
                     if a == "about:blank" && !s.address.is_empty() && s.address != "about:blank" {
                         crate::log_warn!("tab address became about:blank (was {}, title {:?}, workspace {:?}, asleep {})", s.address, s.title, self.workspace_id(), tab.view().is_dormant());
                     }
-                    s.address = a;
+                    s.set_address(a);
                 }
                 // Navigating to another host resets the zoom: put back the person's zoom for this site.
                 self.restore_site_zoom(tab);
@@ -1813,6 +1835,9 @@ impl Shell {
                     let mut s = tab.state.borrow_mut();
                     if s.loading && !loading {
                         s.load_cycles += 1;
+                    }
+                    if !loading {
+                        s.pending_address = None;
                     }
                     s.loading = loading;
                     tab.page.set_loading(loading); // the tab's icon spins while the page loads
@@ -2716,8 +2741,8 @@ fn build(app: &adw::Application, opts: &Options, cfg: &Config, start_url: &str, 
             if let Some(shell) = shell.upgrade() {
                 shell.editing.set(false);
                 shell.hide_suggestions();
-                let a = shell.current().map(|t| t.state.borrow().address.clone()).unwrap_or_default();
-                shell.set_entry_text(address_text(&a));
+                let a = shell.current().map(|t| t.focused_state().borrow().entry_address().to_owned()).unwrap_or_default();
+                shell.set_entry_text(&a);
             }
         }
     };

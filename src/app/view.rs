@@ -420,6 +420,8 @@ struct Shared {
     hidden: AtomicBool,
     /// A navigation requested before the browser existed; run when it is created.
     pending_url: Mutex<Option<String>>,
+    /// The last address sent to GTK, used to reconcile the address when a load finishes.
+    reported_address: Mutex<String>,
     /// DevTools method results by message id: (success, JSON text).
     cdp_results: Mutex<HashMap<i32, (bool, String)>>,
     cdp_registration: Mutex<Option<RegHandle>>,
@@ -586,6 +588,11 @@ fn context_for(dir: &std::path::Path) -> Option<RequestContext> {
 }
 
 impl Shared {
+    fn report_address(&self, url: String) {
+        *self.reported_address.lock().unwrap() = url.clone();
+        send(self.id, ViewEvent::Address(url));
+    }
+
     /// Take the next DevTools message id and post `run` (which makes the call) to CEF's UI thread. CEF numbers calls by their ids
     /// and wants them to increase in the order they run, but calls are made from both threads (a sweep's probe from the GTK thread,
     /// the page hooks from CEF's): taking the id and posting under one lock keeps the two orders the same. (An id that goes
@@ -606,6 +613,7 @@ impl Shared {
             frames: AtomicU64::new(0),
             hidden: AtomicBool::new(false),
             pending_url: Mutex::new(None),
+            reported_address: Mutex::new(String::new()),
             cdp_results: Mutex::new(HashMap::new()),
             playback_probe: Mutex::new(None),
             capturing_media: AtomicBool::new(false),
@@ -1028,6 +1036,14 @@ wrap_load_handler! {
             if is_loading == 0 {
                 if let Some(host) = b.and_then(|b| b.host()) {
                     read_navigation_entries(&self.shared, &host); // before the shell hears of it: it saves this list with the tab
+                    // Chromium's own error page can become the visible entry without an address-change callback.
+                    if let Some(entry) = host.visible_navigation_entry().filter(|entry| entry.is_valid() != 0) {
+                        let url = CefString::from(&entry.url()).to_string();
+                        let changed = !url.is_empty() && *self.shared.reported_address.lock().unwrap() != url;
+                        if changed {
+                            self.shared.report_address(url);
+                        }
+                    }
                 }
             }
             send(
@@ -1093,7 +1109,7 @@ wrap_display_handler! {
             // Only the main frame's address is the page's address.
             if frame.is_some_and(|f| f.is_main() != 0) {
                 if let Some(url) = url {
-                    send(self.shared.id, ViewEvent::Address(url.to_string()));
+                    self.shared.report_address(url.to_string());
                 }
             }
         }
