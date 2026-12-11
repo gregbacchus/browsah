@@ -2258,9 +2258,12 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
         let state = clean.state.borrow();
         state.ready && !state.loading && state.title == "Probe B"
     }).await;
-    d.click(300.0, 300.0); // activate the page without editing its form
+    // Give the page a user gesture and wait for CEF to handle it before checking sticky activation.
+    let clean_view = clean.view();
+    let gesture = clean_view.cdp_eval_as("0", true);
+    let activated = wait_until(5_000, || clean_view.cdp_result(gesture).is_some()).await;
     let untouched = eval_string(&clean, "String(navigator.userActivation.hasBeenActive && !document.getElementById('x').value)").await;
-    r.check("the clean page with a leave handler has been used without typing", ok && untouched.as_deref() == Some("true"), || format!("{untouched:?}"));
+    r.check("the clean page with a leave handler has been used without typing", ok && activated && untouched.as_deref() == Some("true"), || format!("{untouched:?}"));
     let form = sw.open_tab(&format!("http://localhost:{port}/form.html"), true);
     let ok = wait_until(20_000, || [&stale, &sleepy, &form].iter().all(|t| !t.state.borrow().loading && !t.state.borrow().title.is_empty())).await;
     r.check("the tabs to sweep load", ok, || "not loaded".into());
