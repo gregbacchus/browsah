@@ -109,11 +109,10 @@ pub struct Tab {
     usage: RefCell<crate::sweep::Usage>,
     /// When the tab was created (unix seconds); a tab with no use counts as idle since then.
     created: std::cell::Cell<i64>,
-    /// What the last probe found: unsaved form input, playing media, and the input count then.
+    /// Unsaved form input and active media found by the last probe of this document.
     dirty: std::cell::Cell<bool>,
-    /// Why the page may have unsaved work (`typed`: the person typed in a form, `beforeunload`: a listener is registered).
-    dirty_why: RefCell<String>,
     playing: std::cell::Cell<bool>,
+    /// The input count at the last use sample.
     input_seen: std::cell::Cell<u64>,
     /// The right pane when the tab is split (`app/split.rs`).
     split: RefCell<Option<Rc<split::Pane>>>,
@@ -1395,7 +1394,7 @@ impl Shell {
         holder.append(&sad);
         let page = self.tab_view.append(&holder);
         page.set_title("New tab");
-        let tab = Rc::new(Tab { view: RefCell::new(view), holder, sad, state, page: page.clone(), full_pin: Cell::new(false), pin_color: RefCell::new(None), first_url: RefCell::new(String::new()), hist_back: RefCell::new(Vec::new()), hist_fwd: RefCell::new(Vec::new()), skip_nav_until: Cell::new(None), owner: RefCell::new(Rc::downgrade(self)), uid, group: std::cell::Cell::new(0), favicon: RefCell::new(None), favicon_origin: RefCell::new(String::new()), parked: std::cell::Cell::new(false), last_recorded: RefCell::new(String::new()), new_document: Cell::new(false), usage: RefCell::new(crate::sweep::Usage::starting(now_secs())), created: std::cell::Cell::new(now_secs()), dirty: std::cell::Cell::new(false), dirty_why: RefCell::new(String::new()), playing: std::cell::Cell::new(false), input_seen: std::cell::Cell::new(0), split: RefCell::new(None), focus: Cell::new(split::Side::Left) });
+        let tab = Rc::new(Tab { view: RefCell::new(view), holder, sad, state, page: page.clone(), full_pin: Cell::new(false), pin_color: RefCell::new(None), first_url: RefCell::new(String::new()), hist_back: RefCell::new(Vec::new()), hist_fwd: RefCell::new(Vec::new()), skip_nav_until: Cell::new(None), owner: RefCell::new(Rc::downgrade(self)), uid, group: std::cell::Cell::new(0), favicon: RefCell::new(None), favicon_origin: RefCell::new(String::new()), parked: std::cell::Cell::new(false), last_recorded: RefCell::new(String::new()), new_document: Cell::new(false), usage: RefCell::new(crate::sweep::Usage::starting(now_secs())), created: std::cell::Cell::new(now_secs()), dirty: std::cell::Cell::new(false), playing: std::cell::Cell::new(false), input_seen: std::cell::Cell::new(0), split: RefCell::new(None), focus: Cell::new(split::Side::Left) });
         let _ = cell.set(Rc::downgrade(&tab));
         self.tabs.borrow_mut().push(tab.clone());
         if select {
@@ -1436,6 +1435,7 @@ impl Shell {
         tab.holder.remove(&old.widget);
         *tab.view.borrow_mut() = new;
         old.retire();
+        self.clear_sweep_status(tab);
         {
             let mut s = tab.state.borrow_mut();
             s.ready = false;
@@ -1769,6 +1769,7 @@ impl Shell {
             }
             ViewEvent::Crashed(why) => {
                 eprintln!("browsah: a page's renderer ended: {why}");
+                self.clear_sweep_status(tab);
                 tab.state.borrow_mut().crashed = true;
                 tab.sad.set_description(Some(&why));
                 tab.sad.set_visible(true);
@@ -1790,6 +1791,7 @@ impl Shell {
             ViewEvent::Title(t) => tab.state.borrow_mut().title = t,
             ViewEvent::NavStart { history_step } => {
                 tab.new_document.set(true);
+                self.clear_sweep_status(tab);
                 // A new navigation drops the pages that were ahead; back, forward, reload and the shell's own steps keep them.
                 let skipped = tab.skip_nav_until.get().is_some_and(|t| std::time::Instant::now() < t);
                 crate::log_debug!("history: navigation starts (step {history_step}, shell's own {skipped}, {} ahead)", tab.hist_fwd.borrow().len());

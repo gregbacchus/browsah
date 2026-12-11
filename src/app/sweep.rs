@@ -120,8 +120,15 @@ pub(super) fn probe_page(view: &BrowserView) -> (i32, i32) {
 /// How long a probe has to answer before the tab is treated as unknown (and so left alone).
 const PROBE_WAIT: Duration = Duration::from_millis(1500);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FormState {
+    Clean,
+    Edited,
+    LeaveHandler,
+}
+
 /// Read both DevTools results. A failed inspection of an interacted-with page leaves it protected.
-pub(super) fn take_probe(view: &BrowserView, (state, listeners): (i32, i32)) -> Option<&'static str> {
+pub(super) fn take_probe(view: &BrowserView, (state, listeners): (i32, i32)) -> Option<FormState> {
     let state = view.take_cdp_result(state);
     let listeners = view.take_cdp_result(listeners);
     let (true, state) = state? else { return None };
@@ -129,7 +136,7 @@ pub(super) fn take_probe(view: &BrowserView, (state, listeners): (i32, i32)) -> 
     parse_probe(&state, listeners)
 }
 
-fn parse_probe(state: &str, listeners: Option<&str>) -> Option<&'static str> {
+fn parse_probe(state: &str, listeners: Option<&str>) -> Option<FormState> {
     let state: serde_json::Value = serde_json::from_str(state).ok()?;
     if state.get("exceptionDetails").is_some() {
         return None;
@@ -145,7 +152,7 @@ fn parse_probe(state: &str, listeners: Option<&str>) -> Option<&'static str> {
     } else {
         false
     };
-    Some(if typed { "typed" } else if beforeunload { "beforeunload" } else { "" })
+    Some(if typed { FormState::Edited } else if beforeunload { FormState::LeaveHandler } else { FormState::Clean })
 }
 
 struct SweepCandidate {
@@ -234,10 +241,10 @@ impl Shell {
             {
                 continue;
             }
-            if let Some(why) = form {
-                tab.dirty.set(!why.is_empty());
-                *tab.dirty_why.borrow_mut() = why.to_owned();
+            if let Some(form) = form {
+                tab.dirty.set(form == FormState::Edited);
             }
+            let has_leave_handler = form == Some(FormState::LeaveHandler);
             let capturing = view.is_capturing_media();
             if let Some(playing) = playback {
                 tab.playing.set(playing || capturing);
@@ -246,12 +253,14 @@ impl Shell {
             }
             self.mark_tab(&tab);
             let unknown = !view.is_dormant() && (form.is_none() || playback.is_none());
-            let protected = tab.dirty.get() || tab.playing.get() || tab.state.borrow().loading || unknown;
+            let protected = tab.dirty.get() || has_leave_handler || tab.playing.get() || tab.state.borrow().loading || unknown;
             let url = tab.state.borrow().address.clone();
             if protected {
                 if crate::log::enabled(crate::log::Level::Debug) {
                     let why = if tab.dirty.get() {
-                        if *tab.dirty_why.borrow() == "beforeunload" { "the page has a beforeunload listener" } else { "unsaved typing in a form" }
+                        "unsaved typing in a form"
+                    } else if has_leave_handler {
+                        "the page has a beforeunload listener"
                     } else if capturing {
                         "capturing media"
                     } else if tab.playing.get() {
@@ -326,13 +335,22 @@ impl Shell {
         self.schedule_save();
     }
 
-    /// Show on the tab why it is safe from sweeping: unsaved input (a pen) or playing media (a speaker). The indicator is
+    /// Forget what the sweep observed about the document that just went away.
+    pub(super) fn clear_sweep_status(&self, tab: &Rc<Tab>) {
+        let was_dirty = tab.dirty.replace(false);
+        let was_playing = tab.playing.replace(false);
+        if was_dirty || was_playing {
+            self.mark_tab(tab);
+        }
+    }
+
+    /// Show unsaved input (a pen) or playing media (a speaker). A leave handler alone gives no evidence of edits. The indicator is
     /// activatable so that hovering it shows its own tooltip (an inert indicator gives the tab's) and clicking it says why.
     pub(super) fn mark_tab(&self, tab: &Rc<Tab>) {
         let lucide = |icon: &crate::icons::Icon| gio::ThemedIcon::new(&self.chrome_icon_name(icon));
         if tab.dirty.get() {
             tab.page.set_indicator_icon(Some(&lucide(&crate::icons::PEN_LINE)));
-            tab.page.set_indicator_tooltip(if *tab.dirty_why.borrow() == "beforeunload" { "The page may have unsaved changes: this tab will not be swept" } else { "Unsaved typing in a form: this tab will not be swept" });
+            tab.page.set_indicator_tooltip("Unsaved typing in a form: this tab will not be swept");
             tab.page.set_indicator_activatable(true);
         } else if tab.playing.get() {
             tab.page.set_indicator_icon(Some(&lucide(&crate::icons::VOLUME_2)));
@@ -403,9 +421,7 @@ impl Shell {
             s.can_forward = false;
         }
         tab.page.set_title(&tab_title(&tab.state.borrow()));
-        tab.dirty.set(false);
-        tab.playing.set(false);
-        self.mark_tab(tab);
+        self.clear_sweep_status(tab);
         self.refresh_tab_icon(tab);
     }
 
@@ -427,9 +443,9 @@ mod tests {
     fn probe_answers_are_read_from_the_devtools_result() {
         let used = r#"{"result":{"type":"object","value":{"typed":false,"used":true}}}"#;
         let listener = r#"{"result":{"type":"boolean","value":true}}"#;
-        assert_eq!(parse_probe(used, Some(listener)), Some("beforeunload"));
+        assert_eq!(parse_probe(used, Some(listener)), Some(FormState::LeaveHandler));
         let unused = r#"{"result":{"type":"object","value":{"typed":false,"used":false}}}"#;
-        assert_eq!(parse_probe(unused, Some(listener)), Some(""));
+        assert_eq!(parse_probe(unused, Some(listener)), Some(FormState::Clean));
         // An exception in the page or anything unexpected: no answer, so the tab is left alone.
         let exception = r#"{"result":{"type":"object","subtype":"error"},"exceptionDetails":{}}"#;
         assert_eq!(parse_probe(used, Some(exception)), None);

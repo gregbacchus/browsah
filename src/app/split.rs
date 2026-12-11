@@ -262,6 +262,7 @@ impl Shell {
             survivor.set_event_handler(Rc::new(self.event_closure(&cell)));
             *tab.state.borrow_mut() = std::mem::take(&mut *p.state.borrow_mut());
             *tab.view.borrow_mut() = survivor.clone();
+            self.clear_sweep_status(tab);
             tab.hist_back.borrow_mut().clear(); // they led to the page that went
             tab.hist_fwd.borrow_mut().clear();
             *tab.first_url.borrow_mut() = tab.state.borrow().address.clone();

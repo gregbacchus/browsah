@@ -2252,6 +2252,15 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     let stale = sw.open_tab(&format!("http://localhost:{port}/b.html?stale=1"), true);
     let sleepy = sw.open_tab(&format!("http://127.0.0.1:{port}/b.html?sleepy=1"), true);
     let recording = sw.open_tab(&format!("http://localhost:{port}/sweep-embed.html"), true);
+    let clean = sw.open_tab(&format!("http://localhost:{port}/probe-b.html"), true);
+    let d = Driver { shell: &sw };
+    let ok = wait_until(15_000, || {
+        let state = clean.state.borrow();
+        state.ready && !state.loading && state.title == "Probe B"
+    }).await;
+    d.click(300.0, 300.0); // activate the page without editing its form
+    let untouched = eval_string(&clean, "String(navigator.userActivation.hasBeenActive && !document.getElementById('x').value)").await;
+    r.check("the clean page with a leave handler has been used without typing", ok && untouched.as_deref() == Some("true"), || format!("{untouched:?}"));
     let form = sw.open_tab(&format!("http://localhost:{port}/form.html"), true);
     let ok = wait_until(20_000, || [&stale, &sleepy, &form].iter().all(|t| !t.state.borrow().loading && !t.state.borrow().title.is_empty())).await;
     r.check("the tabs to sweep load", ok, || "not loaded".into());
@@ -2277,7 +2286,6 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     // Type into the form for real (a value a script puts in a box is not counted), then look at the home tab so nothing else is selected.
     sw.tab_view.set_selected_page(&form.page);
     glib::timeout_future(Duration::from_millis(1500)).await;
-    let d = Driver { shell: &sw };
     d.click(30.0, 40.0); // the input is the first thing on the page (it sits at y 30 to 51)
     glib::timeout_future(Duration::from_millis(300)).await;
     d.type_str("half typed");
@@ -2300,6 +2308,9 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     let indicator = super::pinned_tabs::tab_widget(&sw.tab_bar, &form.page).and_then(|t| super::pinned_tabs::child_with_class(&t, "tab-indicator"));
     r.check("the marker on a tab with typed input can be hovered and says why", indicator.as_ref().is_some_and(|w| w.can_target()) && form.page.is_indicator_activatable() && form.page.indicator_tooltip().contains("Unsaved typing"), || format!("{:?} {:?}", indicator.as_ref().map(|w| w.can_target()), form.page.indicator_tooltip()));
     r.check("and uses the pen-line icon", form.page.indicator_icon().is_some_and(|i| i.to_string().is_some_and(|n| n.contains("pen-line"))), || format!("{:?}", form.page.indicator_icon().map(|i| i.to_string())));
+    let calls = eval_string(&clean, "String(window.cleanupCalls)").await;
+    r.check("a clean page with a leave handler stays open and the sweep leaves the handler untouched", sw.tabs().iter().any(|t| t.uid == clean.uid) && calls.as_deref() == Some("0"), || format!("cleanup calls={calls:?}, notes={:?}", sw.last_sweep_notes()));
+    r.check("a leave handler alone does not turn on the unsaved-work badge", !clean.dirty.get() && clean.page.indicator_icon().is_none(), || clean.page.indicator_tooltip().to_string());
     r.check("the tab being looked at is never swept", sw.tabs().iter().any(|t| t.uid == home.uid), || "home swept".into());
     let reads = eval_string(&home, "String(window.probeReads)").await;
     r.check("the selected page is never probed", reads.as_deref() == Some("0"), || format!("state read {reads:?} times"));
@@ -2343,6 +2354,15 @@ async fn run_sweep(shell: &Rc<Shell>, r: &mut Report) {
     let _ = WidgetExt::activate_action(&sw.window, "win.reopen-tab", None);
     let ok = wait_until(15_000, || sw.tab_count() == n + 1 && sw.current().is_some_and(|t| ["stale=1", "async=1", "unload.html"].iter().any(|p| t.state.borrow().address.contains(p)))).await;
     r.check("reopening brings the swept tab back", ok, || format!("{} tabs (was {n})", sw.tab_count()));
+
+    sw.tab_view.set_selected_page(&form.page);
+    let _ = eval_string(&form, "history.replaceState(null, '', '#same-document'); 'ok'").await;
+    let ok = wait_until(5_000, || form.state.borrow().address.ends_with("#same-document")).await;
+    r.check("a same-document address change keeps the unsaved-work badge", ok && form.dirty.get() && form.page.indicator_icon().is_some(), || format!("{:?}", form.state.borrow().address));
+    let load_cycles = form.state.borrow().load_cycles;
+    let _ = WidgetExt::activate_action(&sw.window, "win.reload", None);
+    let ok = wait_until(15_000, || form.state.borrow().load_cycles > load_cycles).await;
+    r.check("a reload clears the unsaved-work badge without another sweep", ok && !form.dirty.get() && form.page.indicator_icon().is_none(), || format!("reloaded={ok}, tooltip={:?}", form.page.indicator_tooltip()));
 
     // Use is remembered with the tabs.
     sw.window.close();
@@ -5822,6 +5842,8 @@ fn find_button_by_tooltip_prefix(root: &gtk::Widget, prefix: &str) -> Option<gtk
 /// The sweep's probe: what counts as unsaved work. Typing the person did counts while it is still in the box; a box a script filled
 /// in and an editor's own text do not. A `beforeunload` registration counts after the page has been used, without running the listener.
 async fn run_probe(shell: &Rc<Shell>, r: &mut Report) {
+    use super::sweep::FormState;
+
     let st = &shell.state();
     let d = Driver { shell };
     let v = &shell.view();
@@ -5849,38 +5871,38 @@ async fn run_probe(shell: &Rc<Shell>, r: &mut Report) {
     let ok = go("probe-a.html", "Probe A").await;
     r.check("the probe test page loads", ok, || st.borrow().title.clone());
     let p = probe().await;
-    r.check("a box a script filled in and an editor's own text are not unsaved work", p == Some(""), || format!("{p:?}"));
+    r.check("a box a script filled in and an editor's own text are not unsaved work", p == Some(FormState::Clean), || format!("{p:?}"));
     d.click(30.0, 20.0);
     d.type_str("abc");
     glib::timeout_future(Duration::from_millis(400)).await;
     let p = probe().await;
-    r.check("text the person typed is", p == Some("typed"), || format!("{p:?}"));
+    r.check("text the person typed is", p == Some(FormState::Edited), || format!("{p:?}"));
     let id = v.cdp_eval("document.getElementById('a').value = ''; 'ok'");
     let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
     let p = probe().await;
-    r.check("until the box is empty again", p == Some(""), || format!("{p:?}"));
+    r.check("until the box is empty again", p == Some(FormState::Clean), || format!("{p:?}"));
     // The same page again: the typing is forgotten with the page.
     d.type_str("x");
     let ok = go("probe-a.html", "Probe A").await;
     let p = probe().await;
-    r.check("a reloaded page has no typing to protect", ok && p == Some(""), || format!("{p:?}"));
+    r.check("a reloaded page has no typing to protect", ok && p == Some(FormState::Clean), || format!("{p:?}"));
 
     for (page, title, what) in [("probe-b.html", "Probe B", "an event listener"), ("probe-c.html", "Probe C", "onbeforeunload")] {
         let ok = go(page, title).await;
         let id = v.cdp_eval("document.getElementById('x').value = 'draft'; 'ok'");
         let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
         let p = probe().await;
-        r.check(&format!("{what} is ignored before user interaction"), ok && p == Some(""), || format!("{p:?}"));
+        r.check(&format!("{what} is ignored before user interaction"), ok && p == Some(FormState::Clean), || format!("{p:?}"));
         d.click(300.0, 300.0); // use the page (the box holds a script's text, which is not typing)
         glib::timeout_future(Duration::from_millis(300)).await;
         let p = probe().await;
-        r.check(&format!("after user interaction, {what} protects the tab"), p == Some("beforeunload"), || format!("{p:?}"));
+        r.check(&format!("after user interaction, {what} protects the tab"), p == Some(FormState::LeaveHandler), || format!("{p:?}"));
         let calls = eval_view(v, "String(window.cleanupCalls)").await;
         r.check(&format!("the probe leaves {what} cleanup untouched"), calls.as_deref() == Some("0"), || format!("cleanup ran {calls:?} times"));
         let id = v.cdp_eval("removeEventListener('beforeunload', window.cleanup); window.onbeforeunload = null; 'ok'");
         let _ = wait_until(5_000, || v.cdp_result(id).is_some()).await;
         let p = probe().await;
-        r.check(&format!("the tab is eligible once {what} is removed"), p == Some(""), || format!("{p:?}"));
+        r.check(&format!("the tab is eligible once {what} is removed"), p == Some(FormState::Clean), || format!("{p:?}"));
     }
 
     let _ = eval_view(v, "window.getEventListeners = () => { ++window.cleanupCalls; return {}; }; 'ok'").await;
