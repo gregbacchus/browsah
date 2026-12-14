@@ -2,8 +2,8 @@
 
 **Date:** 2026-11-19
 
-**Decision:** browsah's own icons come from [Lucide](https://lucide.dev), drawn from a **24 px grid with a 1.5 px stroke** (the proportions),
-in the colour of the current style, and **shown at the size the interface already uses** (16 px buttons; the grid scales down). Use Lucide for any new icon. Stock GNOME symbolic icons are left only where nothing has been
+**Decision:** browsah's own icons come from [Lucide](https://lucide.dev), drawn from a **24 px grid with a 2 px stroke** (Lucide's own; 1.5 until 2026-12-15) (the proportions),
+in the colour of the current style. Since 2026-12-15 they are **shown larger than GTK's usual 16 px, in room the buttons and rows already had** (see "Sizes" below). Use Lucide for any new icon. Stock GNOME symbolic icons are left only where nothing has been
 converted yet.
 
 Why: the stock set has no icon for some of what browsah does (a broom for swept tabs, a grid of circles for workspaces), and mixing
@@ -33,14 +33,33 @@ new tab follows.
 ## How it works
 
 - `assets/icons/lucide/<name>.svg` are Lucide's files exactly as published (`lucide-static` 1.75.0). `src/icons.rs` writes them to
-  `~/.cache/browsah/icons/hicolor/scalable/actions/browsah-<name>-dark.svg` and `-light.svg` with `stroke-width` 1.5 and the colour
+  `~/.cache/browsah/icons/hicolor/scalable/actions/browsah-<name>-dark.svg` and `-light.svg` with `stroke-width` 2 (`icons::STROKE`) and the colour
   set (`#ebebeb` dark, `#363636` light), and adds that folder to the icon theme's search path. `icons::bind(widget, icon)` sets a
   widget's `icon-name` and re-sets it when the desktop style changes (`adw::StyleManager` `dark`).
 - **Why not symbolic icons:** GTK recolours a symbolic icon (a name ending in `-symbolic`) by forcing `fill` on its shapes, so an
   outline icon turns into solid blobs (measured: the broom became a filled lump). Ordinary icons keep their strokes, at the price of a
   fixed colour per style instead of the theme's own foreground, and no insensitive (greyed) look.
-- Icons are not enlarged: buttons ask GTK for their usual 16 px and the 24-grid drawing scales to it, so a 1.5 stroke is about 1 px on screen. (A first version showed them at 24 px; that was too large and was reverted.)
+- Sizes: see the next section. (A first version showed every icon at 24 px; that was too large and was reverted to 16 px. The sizes below
+  are the user's later request, 2026-12-15: larger without changing the layout. 24 px on the buttons and 22 px in menus was tried first and judged too large, so they are 20 px with a thicker stroke.)
 - The filled bookmark is Lucide's `star` with `fill` set on its shape (Lucide has no filled variants).
+
+## Sizes (2026-12-15)
+
+| Place | Before | Now | Why it fits |
+|---|---|---|---|
+| Header bar buttons (main window, history dialog, any `adw::HeaderBar`), the extensions bar's stock icon | 16 px | 20 px (`icons::CHROME_PX`, +25 %) | libadwaita gives an image button a 24 px content box with 5 px padding (34 x 34); a 16 px icon left 4 px empty on each side, a 20 px one leaves 2 px. The button stays 34 x 34 and the header 47 px |
+| Tab bar action buttons (bookmarks menu, new tab) | 16 px | 20 px (+25 %) | `tabstrip .slot button` is 34 x 34 with no padding |
+| The page menu's row of icon-only buttons (back, forward, reload...) | 16 px | 20 px (+25 %) | a button's content is at least 24 px high |
+| Menu rows (`menu::row`: main menu, page menu, tab and group menus, bookmarks, back/forward history, workspace picker) | 16 px | 20 px (`menu::LEAD`, +25 %) | Rows are already 24 px high inside. Sideways a larger icon would push every label right (and widen menus whose rows are at their natural width), so the 20 px icon takes 2 px of the button's left padding (10 to 8 px, `menu::ROW_PAD`) and 2 px of the gap (10 to 8 px, `menu::ROW_GAP`): the label starts at 36 px as before, the tick, chevron and shortcut keep their old size and gap |
+| Unchanged | | | Tabs (the favicon would push the title, and the close button is 20 px), extension artwork (20 px already), the address suggestions, history, recently swept, downloads and task manager lists, the find bar, the window buttons |
+
+The CSS is `chrome_icon_css` in `src/app/mod.rs`: it sizes only an image that is a chrome button's own child (`>` all the way), because a
+descendant selector such as `headerbar button image` also reaches the rows of a popover opened from that button. The stroke is set on the 24 px
+grid, so the 2 stroke is drawn 1.67 px wide at 20 px and 1.33 px at 16 px (the old 1.5 stroke was 1 px at 16 px, 1.5 px at 24 px).
+
+Not measured: the sizes above are libadwaita's stylesheet values (`_buttons.scss`, `_header-bar.scss` on `main`), not a picture. Check with
+`BROWSAH_SHOTS=/some/dir scripts/test selftest frame,contrast` and the menu sections, and compare `frame-maximized.png` and the menu
+pictures with ones from before the change.
 
 ## Measured and not measured
 

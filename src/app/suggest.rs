@@ -56,9 +56,10 @@ fn row_for(s: &Suggestion) -> gtk::ListBoxRow {
     text.append(&title);
     text.append(&url);
     let b = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_top(4).margin_bottom(4).margin_start(8).margin_end(8).build();
-    let favicon = super::favicon::small_image(&s.url).map(gtk::Image::upcast).unwrap_or_else(|| super::menu::icon_widget(None));
+    // The suggestion list is not a menu: its icons stay 16 px (`menu::LEAD` would move the text).
+    let favicon = super::favicon::small_image(&s.url).map(gtk::Image::upcast).unwrap_or_else(|| super::menu::icon_widget_at(None, 16));
     b.append(&favicon);
-    b.append(&super::menu::icon_widget(Some(kind)));
+    b.append(&super::menu::icon_widget_at(Some(kind), 16));
     b.append(&text);
     gtk::ListBoxRow::builder().child(&b).focusable(false).build()
 }

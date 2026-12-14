@@ -76,7 +76,7 @@ All menus look and behave the same. GTK's own `PopoverMenu` cannot show an icon 
   application's accelerators. A missing action is shown dimmed. The model stays readable by the self-tests.
 - **Hand-built lists** (a page menu, a bookmark menu, a chooser) use `menu::row(label, &lead, shortcut, checked, enabled, chevron)`
   for every row, never a bare `gtk::Button` with a label (that centres the label and has no icon).
-- **Every row has a Lucide icon** (`menu::icon_widget(Some(id))`; `None` is a 16 px spacer so labels line up, used only when no icon
+- **Every row has a Lucide icon** (`menu::icon_widget(Some(id))`, `menu::LEAD` px; `None` is a spacer of that width so labels line up, used only when no icon
   fits). New icons: see the icons rule below. Labels are left-aligned (`xalign(0)`), ellipsized, in **regular weight**
   (`MENU_ITEM_CSS` covers every popover; docs/research/menu-item-weight.md). **No bold text in any popup or menu**, headings
   included (use `dim-label`/`caption` to set a heading apart). `check_no_bold` in `selftest.rs` walks every label of a popup and fails on
@@ -197,7 +197,7 @@ take minutes.
 | `src/app/taskman.rs` | The task manager window (`Shift+Esc`, main menu): rows kept per tab/process and sorted by CPU or memory, posts `Performance.getMetrics` on one beat and reads it on the next (`take_cdp_result`), scans processes on a worker thread, sleep/close buttons; samples only while open |
 | `src/app/stall.rs` | Main-loop watch: logs to the journal when the GTK thread has not run for 750 ms, with its state and system call (docs/research/2026-11-21-slow-start.md) |
 | `src/ctxmenu.rs` | The page's right-click menu as a model: `plan(context, targets, options)` gives the entries for a click on a link, image, media, selection, field or the page; helpers for clean links and text-fragment links (pure, tested; the window side is `app/ctxmenu.rs`, which fills in bookmarks, workspaces and the router's answer, draws the popover with icons and runs the actions) |
-| `src/icons.rs` | Lucide icons (`assets/icons/lucide/`, ISC): drawn from a 24 px grid with a 1.5 stroke (shown at the usual 16 px), installed as per-style ordinary icons and kept right when the style changes (`icons::bind`); use these for any new icon (docs/research/icons-lucide.md) |
+| `src/icons.rs` | Lucide icons (`assets/icons/lucide/`, ISC): drawn from a 24 px grid with a 2 stroke (shown at `CHROME_PX` 20 px on header and tab bar buttons and in menu rows, `menu::LEAD`), installed as per-style ordinary icons and kept right when the style changes (`icons::bind`); use these for any new icon (docs/research/icons-lucide.md) |
 | `src/fullconfig.rs` | The "all options" copy of a config file (`browsah config full`, the menu): `examples/*.yaml` are the templates, so their comments are the explanations; set values are kept, the rest commented out (pure, tested; window: `app/fullconfig.rs`) |
 | `src/docsite.rs` | The docs rendered as a static site (`pulldown-cmark`); `build.rs` compiles `docs/**/*.md`, `README.md` and `examples/*.yaml` into the binary; the test fails on a broken link or anchor between pages (window: `app/docs.rs`, written to the cache folder) |
 | `src/config.rs` | Config types, loading, and the docs/example tests |
@@ -207,7 +207,7 @@ take minutes.
 
 ## Conventions and gotchas
 
-- **Icons are Lucide** (24 px grid, 1.5 stroke, shown at the usual 16 px; `src/icons.rs`, `assets/icons/lucide/`, docs/research/icons-lucide.md). Add the SVG unchanged to `assets/icons/lucide/`, list it in `src/icons.rs` and `icons::bind` it to the widget. Only Lucide stroke icons: a drawing from elsewhere put on the 24 px grid has its own line weight and looks heavier or lighter than its neighbours (the split icon did, 1.9 px against 1.5 px), so pick the closest Lucide icon instead, and compare a picture of the nav bar. Do not use a `-symbolic` name for an outline icon: GTK fills symbolic icons. Stock symbolic icons remain only where nothing is converted yet.
+- **Icons are Lucide** (24 px grid, 2 stroke, shown at 20 px on header and tab bar buttons and in menu rows, see `chrome_icon_css` in `src/app/mod.rs`; `src/icons.rs`, `assets/icons/lucide/`, docs/research/icons-lucide.md). Add the SVG unchanged to `assets/icons/lucide/`, list it in `src/icons.rs` and `icons::bind` it to the widget. Only Lucide stroke icons: a drawing from elsewhere put on the 24 px grid has its own line weight and looks heavier or lighter than its neighbours (the split icon did, 1.9 px against 1.5 px when the stroke was 1.5), so pick the closest Lucide icon instead, and compare a picture of the nav bar. Do not use a `-symbolic` name for an outline icon: GTK fills symbolic icons. Stock symbolic icons remain only where nothing is converted yet.
 
 - **CEF runs on its own UI thread** (`multi_threaded_message_loop`). Never pump it from the GTK
   loop: that pins the main thread at 100 % CPU (docs/research/cef-multi-tab-cost.md).
