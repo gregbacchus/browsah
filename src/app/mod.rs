@@ -683,7 +683,10 @@ impl Shell {
         let window = self.window.downgrade();
         for b in &marks {
             let lead: gtk::Widget = match favicon::small_image(&b.url) {
-                Some(icon) => icon.upcast(),
+                Some(icon) => {
+                    icon.set_pixel_size(menu::LEAD);
+                    icon.upcast()
+                }
                 None => menu::icon_widget(Some("link-2")),
             };
             let button = menu::row(&b.title, &lead, None, false, true, false);
@@ -2984,7 +2987,7 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
     }
     if let Some(display) = gtk::gdk::Display::default() {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{WORKSPACE_PICKER_CSS}\n{MENU_ITEM_CSS}"));
+        css.load_from_string(&format!("{WORKSPACE_PICKER_CSS}\n{MENU_ITEM_CSS}\n{}", chrome_icon_css()));
         gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
     // Restored tabs that are still asleep are shown blurred.
@@ -3400,6 +3403,20 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
 /// Selected text in the address bar: solid colours that always contrast (libadwaita's default is a faint tint of the accent colour,
 /// which nearly vanishes against some window colours). Window colours override it with their own pair in `workspace_css`.
 const ADDRESS_SELECTION_CSS: &str = "headerbar entry text selection, headerbar entry text selection:focus-within { background-color: @accent_bg_color; color: @accent_fg_color; }";
+/// Icon sizes (docs/research/icons-lucide.md). A chrome button's own icon (an image directly inside a header bar button or a tab bar action
+/// button, never one in a popover opened from it) is `icons::CHROME_PX`, which fills the 24 px content box libadwaita already gives those
+/// buttons (the extensions bar's stock icon too; an extension's own artwork keeps its 20 px, which a larger size would widen). A menu row
+/// (`menu::row`) has `menu::ROW_PAD` of left padding, so its larger leading icon leaves the label where it was.
+fn chrome_icon_css() -> String {
+    let (px, class, pad) = (crate::icons::CHROME_PX, menu::ROW_CLASS, menu::ROW_PAD);
+    format!(
+        "headerbar box.start > button > image, headerbar box.end > button > image,\n\
+         headerbar box.start > menubutton > button > image, headerbar box.end > menubutton > button > image,\n\
+         headerbar box.end > box > menubutton > button > image,\n\
+         tabstrip .slot > button > image, tabstrip .slot > menubutton > button > image {{ -gtk-icon-size: {px}px; }}\n\
+         button.{class} {{ padding-left: {pad}px; }}\n"
+    )
+}
 const WORKSPACE_PICKER_CSS: &str = ".browsah-workspace-picker { background-color: var(--popover-bg-color); color: var(--popover-fg-color); border-radius: 12px; box-shadow: 0 3px 12px alpha(black, 0.35); }";
 
 // Adwaita styles ordinary buttons semibold. Menu choices use regular weight, including GTK's
@@ -3654,6 +3671,21 @@ mod activation_tests {
         assert!(activation_workspaces(None, false, true, startup).is_empty());
     }
 
+}
+
+#[cfg(test)]
+mod icon_css_tests {
+    use super::*;
+
+    #[test]
+    fn chrome_buttons_show_their_own_icon_larger_and_menu_rows_make_room() {
+        let css = chrome_icon_css();
+        assert!(css.contains(&format!("-gtk-icon-size: {}px", crate::icons::CHROME_PX)), "{css}");
+        // Only an image that is the button's own child: a descendant selector would also reach the rows of a popover opened from it.
+        assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image"), "{css}");
+        assert!(!css.contains("headerbar button image") && !css.contains("popover"), "{css}");
+        assert!(css.contains(&format!("button.{} {{ padding-left: {}px; }}", menu::ROW_CLASS, menu::ROW_PAD)), "{css}");
+    }
 }
 
 #[cfg(test)]

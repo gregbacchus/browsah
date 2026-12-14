@@ -1,5 +1,6 @@
 //! Lucide icons (docs/research/icons-lucide.md): the toolbar and list icons are Lucide's, drawn from a 24 px grid with a 1.5 stroke
-//! (the proportions), and shown at the size the interface already uses (GTK's 16 px icon size).
+//! (the proportions), shown at `CHROME_PX` on the header bar and tab bar buttons and at `menu::LEAD` in menu rows (both larger than
+//! GTK's usual 16 px, in room the buttons and rows already had).
 //!
 //! GTK repaints a *symbolic* icon as filled shapes, which fills outline icons, so these are installed as ordinary icons, one file per
 //! colour (dark and light style) in the cache folder, and every widget bound with `bind` follows the style. The SVGs themselves are
@@ -10,8 +11,13 @@ use gtk::glib;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The grid every icon is drawn on (its `viewBox`). It is shown at whatever size the widget asks for, 16 px for buttons.
+/// The grid every icon is drawn on (its `viewBox`). It is shown at whatever size the widget asks for.
 pub const SIZE: i32 = 24;
+/// The size of the icons on the window's chrome buttons (header bar, tab bar, extensions): 50 % above GTK's usual 16 px. It fills the
+/// 24 px content box libadwaita already gives an image button (34 px with its 5 px padding) and the tab bar's 34 px action buttons, so no
+/// button and nothing beside it moves (`app::chrome_icon_css`, docs/research/icons-lucide.md).
+pub const CHROME_PX: i32 = 24;
+const _: () = assert!(CHROME_PX * 2 == 16 * 3, "50 % above 16 px");
 /// The stroke width on that grid.
 pub const STROKE: f32 = 1.5;
 

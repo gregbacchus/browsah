@@ -121,13 +121,18 @@ impl Shell {
 
 /// A row of the history menu: the page's icon (remembered per site) or a generic one, then its title.
 fn history_row(text: &str, url: Option<&str>) -> gtk::Button {
-    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::ROW_GAP).build();
     match url.and_then(super::favicon::small_image) {
-        Some(icon) => row.append(&icon),
+        Some(icon) => {
+            icon.set_pixel_size(super::menu::LEAD);
+            row.append(&icon);
+        }
         None => row.append(&super::menu::icon_widget(Some("link-2"))),
     }
     row.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(64).build());
-    gtk::Button::builder().child(&row).has_frame(false).build()
+    let button = gtk::Button::builder().child(&row).has_frame(false).build();
+    button.add_css_class(super::menu::ROW_CLASS);
+    button
 }
 
 /// Use Chromium's entry ID, so a jump preserves the native history and works with repeated URLs.
