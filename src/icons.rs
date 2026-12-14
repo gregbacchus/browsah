@@ -1,4 +1,4 @@
-//! Lucide icons (docs/research/icons-lucide.md): the toolbar and list icons are Lucide's, drawn from a 24 px grid with a 1.5 stroke
+//! Lucide icons (docs/research/icons-lucide.md): the toolbar and list icons are Lucide's, drawn from a 24 px grid with Lucide's own 2 stroke
 //! (the proportions), shown at `CHROME_PX` on the header bar and tab bar buttons and at `menu::LEAD` in menu rows (both larger than
 //! GTK's usual 16 px, in room the buttons and rows already had).
 //!
@@ -13,13 +13,14 @@ use std::rc::Rc;
 
 /// The grid every icon is drawn on (its `viewBox`). It is shown at whatever size the widget asks for.
 pub const SIZE: i32 = 24;
-/// The size of the icons on the window's chrome buttons (header bar, tab bar, extensions): 50 % above GTK's usual 16 px. It fills the
-/// 24 px content box libadwaita already gives an image button (34 px with its 5 px padding) and the tab bar's 34 px action buttons, so no
-/// button and nothing beside it moves (`app::chrome_icon_css`, docs/research/icons-lucide.md).
-pub const CHROME_PX: i32 = 24;
-const _: () = assert!(CHROME_PX * 2 == 16 * 3, "50 % above 16 px");
-/// The stroke width on that grid.
-pub const STROKE: f32 = 1.5;
+/// The size of the icons on the window's chrome buttons (header bar, tab bar, extensions): 25 % above GTK's usual 16 px (24 px, the
+/// whole 24 px content box libadwaita gives an image button, looked too large). It sits inside that content box (34 px with its 5 px
+/// padding) and the tab bar's 34 px action buttons, so no button and nothing beside it moves (`app::chrome_icon_css`,
+/// docs/research/icons-lucide.md).
+pub const CHROME_PX: i32 = 20;
+const _: () = assert!(CHROME_PX * 4 == 16 * 5, "25 % above 16 px");
+/// The stroke width on that grid: Lucide's own 2, drawn 1.67 px wide at `CHROME_PX` and 1.33 px at 16 px (asked for thicker lines than 1.5).
+pub const STROKE: f32 = 2.0;
 
 /// One icon: its file, what to draw as a fallback if the files cannot be written, and whether the shape is filled.
 #[derive(Clone, Copy, Debug)]
@@ -352,10 +353,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_icon_is_drawn_on_the_24px_grid_with_the_1_5_stroke_in_the_given_colour() {
+    fn an_icon_is_drawn_on_the_24px_grid_with_the_2_stroke_in_the_given_colour() {
         let svg = render(&ROTATE_CW, "#abcdef");
-        assert!(svg.contains("stroke=\"#abcdef\"") && svg.contains("stroke-width=\"1.5\"") && svg.contains("width=\"24\" height=\"24\""), "{svg}");
-        assert!(!svg.contains("currentColor") && !svg.contains("<!--") && !svg.contains("stroke-width=\"2\""), "{svg}");
+        assert!(svg.contains("stroke=\"#abcdef\"") && svg.contains(&format!("stroke-width=\"{STROKE}\"")) && svg.contains("width=\"24\" height=\"24\""), "{svg}");
+        assert_eq!(format!("{STROKE}"), "2");
+        assert!(!svg.contains("currentColor") && !svg.contains("<!--"), "{svg}");
         assert_eq!(svg.matches("<svg").count(), 1);
     }
 
@@ -388,7 +390,7 @@ mod tests {
     #[test]
     fn the_split_icon_is_two_columns_with_a_filled_block_and_the_same_stroke_as_the_rest() {
         let svg = render(&SPLIT_RIGHT, "#abcdef");
-        assert!(svg.contains("stroke=\"#abcdef\"") && svg.contains("stroke-width=\"1.5\"") && !svg.contains("transform") && !svg.contains("currentColor"), "{svg}");
+        assert!(svg.contains("stroke=\"#abcdef\"") && svg.contains(&format!("stroke-width=\"{STROKE}\"")) && !svg.contains("transform") && !svg.contains("currentColor"), "{svg}");
         assert_eq!(svg.matches("fill=\"#abcdef\"").count(), 1, "only the block in the right pane is filled: {svg}");
     }
 

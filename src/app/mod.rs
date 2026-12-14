@@ -3404,8 +3404,8 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
 /// which nearly vanishes against some window colours). Window colours override it with their own pair in `workspace_css`.
 const ADDRESS_SELECTION_CSS: &str = "headerbar entry text selection, headerbar entry text selection:focus-within { background-color: @accent_bg_color; color: @accent_fg_color; }";
 /// Icon sizes (docs/research/icons-lucide.md). A chrome button's own icon (an image directly inside a header bar button or a tab bar action
-/// button, never one in a popover opened from it) is `icons::CHROME_PX`, which fills the 24 px content box libadwaita already gives those
-/// buttons (the extensions bar's stock icon too; an extension's own artwork keeps its 20 px, which a larger size would widen). A menu row
+/// button, never one in a popover opened from it) is `icons::CHROME_PX`, which sits inside the 24 px content box libadwaita already gives
+/// those buttons (the extensions bar's stock icon too; an extension's own artwork is already 20 px). A menu row
 /// (`menu::row`) has `menu::ROW_PAD` of left padding, so its larger leading icon leaves the label where it was.
 fn chrome_icon_css() -> String {
     let (px, class, pad) = (crate::icons::CHROME_PX, menu::ROW_CLASS, menu::ROW_PAD);

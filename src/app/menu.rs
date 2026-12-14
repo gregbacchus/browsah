@@ -18,21 +18,21 @@ pub(super) const ICON: &str = "browsah-icon";
 /// The menu item attribute that holds a colour (`#rrggbb`), drawn as a dot in place of an icon (a tab group's colour).
 pub(super) const DOT: &str = "browsah-dot";
 
-/// The size of a row's leading image (icon, favicon, badge, dot, spacer): 37.5 % above GTK's usual 16 px.
-pub(super) const LEAD: i32 = 22;
+/// The size of a row's leading image (icon, favicon, badge, dot, spacer): 25 % above GTK's usual 16 px, the same as the chrome buttons.
+pub(super) const LEAD: i32 = crate::icons::CHROME_PX;
 /// The row button's left padding and the gap between the row's parts. libadwaita's button has 10 px of padding and rows had a 16 px
-/// icon and a 10 px gap; the larger icon takes 3 px of each, so `ROW_PAD + LEAD + ROW_GAP` is still 36 and every label, shortcut, tick
+/// icon and a 10 px gap; the larger icon takes 2 px of each, so `ROW_PAD + LEAD + ROW_GAP` is still 36 and every label, shortcut, tick
 /// and chevron stays where it was (the row and the menu keep their size).
-pub(super) const ROW_PAD: i32 = 7;
-pub(super) const ROW_GAP: i32 = 7;
+pub(super) const ROW_PAD: i32 = 8;
+pub(super) const ROW_GAP: i32 = 8;
 /// The size of the small marks at a row's end (the tick, a submenu's chevron): unchanged, with the gap they had.
 const TRAIL: i32 = 16;
 const TRAIL_MARGIN: i32 = 10 - ROW_GAP;
 /// The CSS class of a menu row (`row`), which gets the `ROW_PAD` left padding (`app::chrome_icon_css`).
 pub(super) const ROW_CLASS: &str = "browsah-menu-row";
 // Before: libadwaita's 10 px button padding, a 16 px icon, a 10 px gap. The label, tick, chevron and shortcut must not move, and the icon
-// must be at least a third larger.
-const _: () = assert!(ROW_PAD + LEAD + ROW_GAP == 10 + 16 + 10 && ROW_GAP + TRAIL_MARGIN == 10 && LEAD * 3 >= 16 * 4);
+// must be larger.
+const _: () = assert!(ROW_PAD + LEAD + ROW_GAP == 10 + 16 + 10 && ROW_GAP + TRAIL_MARGIN == 10 && LEAD > 16);
 
 /// A menu item that runs `action` (a detailed name such as `win.print`), with an optional Lucide icon.
 pub(super) fn item(label: &str, action: &str, icon: Option<&str>) -> gio::MenuItem {
