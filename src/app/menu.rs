@@ -1,6 +1,6 @@
 //! The one way to draw a menu (read AGENTS.md, "Menus", before adding one).
 //!
-//! Every menu is a `gtk::Popover` of left-aligned rows: a Lucide icon (or a `LEAD` px spacer, so labels line up), the label in regular
+//! Every menu is a `gtk::Popover` of left-aligned rows: a Lucide icon (or a `lead()` px spacer, so labels line up), the label in regular
 //! weight, the shortcut dimmed on the right, a chevron on a submenu. GTK's own `PopoverMenu` cannot show an icon beside a label, so a
 //! menu described as a `gio::MenuModel` is *drawn by us* with `popover`: the model carries each item's Lucide id in the `ICON`
 //! attribute (and a group colour dot in `DOT`), sections become separators and submenus become pages of a `Stack`.
@@ -18,21 +18,30 @@ pub(super) const ICON: &str = "browsah-icon";
 /// The menu item attribute that holds a colour (`#rrggbb`), drawn as a dot in place of an icon (a tab group's colour).
 pub(super) const DOT: &str = "browsah-dot";
 
-/// The size of a row's leading image (icon, favicon, badge, dot, spacer): 25 % above GTK's usual 16 px, the same as the chrome buttons.
-pub(super) const LEAD: i32 = crate::icons::CHROME_PX;
-/// The row button's left padding and the gap between the row's parts. libadwaita's button has 10 px of padding and rows had a 16 px
-/// icon and a 10 px gap; the larger icon takes 2 px of each, so `ROW_PAD + LEAD + ROW_GAP` is still 36 and every label, shortcut, tick
-/// and chevron stays where it was (the row and the menu keep their size).
-pub(super) const ROW_PAD: i32 = 8;
-pub(super) const ROW_GAP: i32 = 8;
-/// The size of the small marks at a row's end (the tick, a submenu's chevron): unchanged, with the gap they had.
+/// The size of a row's leading image (icon, favicon, badge, dot, spacer): the same as the chrome buttons' icons, 16 px times the text
+/// scaling factor (`crate::icons::chrome_px`).
+pub(super) fn lead() -> i32 {
+    crate::icons::chrome_px()
+}
+/// The row button's left padding, and the gap between the row's parts, for a leading image of `lead` px. libadwaita's button has 10 px of
+/// padding and rows had a 16 px icon and a 10 px gap, 36 px before the label; a larger icon takes its extra size from both, so every
+/// label, shortcut, tick and chevron stays where it was, down to 4 px of each (above 28 px the label moves right).
+pub(super) fn pad_for(lead: i32) -> i32 {
+    ((10 + 16 + 10 - lead) / 2).max(4)
+}
+pub(super) fn row_pad() -> i32 {
+    pad_for(lead())
+}
+pub(super) fn row_gap() -> i32 {
+    pad_for(lead())
+}
+/// The size of the small marks at a row's end (the tick, a submenu's chevron): unchanged, with the 10 px gap they had.
 const TRAIL: i32 = 16;
-const TRAIL_MARGIN: i32 = 10 - ROW_GAP;
-/// The CSS class of a menu row (`row`), which gets the `ROW_PAD` left padding (`app::chrome_icon_css`).
+fn trail_margin() -> i32 {
+    10 - row_gap()
+}
+/// The CSS class of a menu row (`row`), which gets the `row_pad` left padding (`app::chrome_icon_css`).
 pub(super) const ROW_CLASS: &str = "browsah-menu-row";
-// Before: libadwaita's 10 px button padding, a 16 px icon, a 10 px gap. The label, tick, chevron and shortcut must not move, and the icon
-// must be larger.
-const _: () = assert!(ROW_PAD + LEAD + ROW_GAP == 10 + 16 + 10 && ROW_GAP + TRAIL_MARGIN == 10 && LEAD > 16);
 
 /// A menu item that runs `action` (a detailed name such as `win.print`), with an optional Lucide icon.
 pub(super) fn item(label: &str, action: &str, icon: Option<&str>) -> gio::MenuItem {
@@ -53,9 +62,9 @@ pub(super) fn targeted(label: &str, action: &str, target: &glib::Variant, icon: 
     item
 }
 
-/// The leading image of a row (`LEAD` px): the icon, or empty space of the same size.
+/// The leading image of a row (`lead()` px): the icon, or empty space of the same size.
 pub(super) fn icon_widget(icon: Option<&str>) -> gtk::Widget {
-    icon_widget_at(icon, LEAD)
+    icon_widget_at(icon, lead())
 }
 
 /// A Lucide icon of `size` px, or empty space of that width (for lists that are not menu rows, such as the address suggestions).
@@ -73,11 +82,11 @@ pub(super) fn icon_widget_at(icon: Option<&str>, size: i32) -> gtk::Widget {
 
 /// One row: `lead` (an icon, a badge or a dot), the label left-aligned, then the shortcut, a tick, and a chevron for a submenu.
 pub(super) fn row(label: &str, lead: &impl IsA<gtk::Widget>, shortcut: Option<&str>, checked: bool, enabled: bool, chevron: bool) -> gtk::Button {
-    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(ROW_GAP).build();
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(row_gap()).build();
     row.append(lead);
     row.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(36).build());
     if let Some(keys) = shortcut {
-        row.append(&gtk::Label::builder().label(keys).css_classes(["dim-label", "caption"]).margin_start(18 + TRAIL_MARGIN).build());
+        row.append(&gtk::Label::builder().label(keys).css_classes(["dim-label", "caption"]).margin_start(18 + trail_margin()).build());
     }
     if checked {
         row.append(&trail_image(tick()));
@@ -103,14 +112,14 @@ pub(super) fn tick() -> gtk::Image {
 /// A tick or chevron at a row's end, at its old size and distance from the label.
 pub(super) fn trail_image(image: gtk::Image) -> gtk::Image {
     image.set_pixel_size(TRAIL);
-    image.set_margin_start(TRAIL_MARGIN);
+    image.set_margin_start(trail_margin());
     image
 }
 
 fn dot(color: &str) -> gtk::Image {
     let icon = gio::BytesIcon::new(&glib::Bytes::from_owned(crate::groups::dot_svg(color).into_bytes()));
     let image = gtk::Image::from_gicon(&icon);
-    image.set_pixel_size(LEAD);
+    image.set_pixel_size(lead());
     image
 }
 
@@ -220,7 +229,7 @@ impl Ctx {
         let lead = match lead.downcast_ref::<gtk::Image>().and_then(|i| i.gicon()) {
             Some(gicon) => {
                 let image = gtk::Image::from_gicon(&gicon);
-                image.set_pixel_size(LEAD);
+                image.set_pixel_size(lead());
                 image.upcast()
             }
             None => lead.clone(),
@@ -252,4 +261,20 @@ pub(super) fn popover(model: &impl IsA<gio::MenuModel>, window: &adw::Applicatio
     stack.set_visible_child_name("main");
     popover.set_child(Some(&stack));
     popover
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn a_row_keeps_its_label_where_it_was_at_any_icon_size() {
+        // Before: libadwaita's 10 px button padding, a 16 px icon, a 10 px gap; the label, tick, chevron and shortcut must not move.
+        for (lead, pad) in [(16, 10), (18, 9), (20, 8), (24, 6), (28, 4)] {
+            assert_eq!(pad_for(lead), pad, "{lead}");
+            assert_eq!(pad + lead + pad, 36, "{lead}");
+        }
+        assert_eq!(pad_for(32), 4);
+        assert_eq!(pad_for(crate::icons::px_for_scale(1.0)), 10);
+    }
 }

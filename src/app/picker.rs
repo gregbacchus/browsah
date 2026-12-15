@@ -48,7 +48,7 @@ pub fn entries() -> Vec<Entry> {
 fn badge(color: Option<&str>) -> gtk::Image {
     let icon = gio::BytesIcon::new(&glib::Bytes::from_owned(picker::badge_svg(color).into_bytes()));
     let image = gtk::Image::from_gicon(&icon);
-    image.set_pixel_size(super::menu::LEAD);
+    image.set_pixel_size(super::menu::lead());
     image
 }
 
@@ -176,13 +176,13 @@ impl Ui {
         let choices = std::iter::once((None, "No workspace", None))
             .chain(entries.iter().map(|e| (Some(e.id.as_str()), e.name.as_str(), e.color.as_ref())));
         for (id, name, color) in choices {
-            // Laid out like a menu row (`menu::row`): the badge at `LEAD` px, the name, the "open" note and the tick where they were.
-            let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::ROW_GAP).build();
+            // Laid out like a menu row (`menu::row`): the badge at `lead()` px, the name, the "open" note and the tick where they were.
+            let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::row_gap()).build();
             row.append(&badge(picker::badge_color(color, dark)));
             row.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
             let is_current = self.current.as_deref() == id;
             if !is_current && open.iter().any(|s| !s.private.get() && s.workspace_id() == id) {
-                row.append(&gtk::Label::builder().label("open").css_classes(["dim-label", "caption"]).margin_start(10 - super::menu::ROW_GAP).build());
+                row.append(&gtk::Label::builder().label("open").css_classes(["dim-label", "caption"]).margin_start(10 - super::menu::row_gap()).build());
             }
             if is_current {
                 row.append(&super::menu::trail_image(super::menu::tick()));

@@ -684,7 +684,7 @@ impl Shell {
         for b in &marks {
             let lead: gtk::Widget = match favicon::small_image(&b.url) {
                 Some(icon) => {
-                    icon.set_pixel_size(menu::LEAD);
+                    icon.set_pixel_size(menu::lead());
                     icon.upcast()
                 }
                 None => menu::icon_widget(Some("link-2")),
@@ -2987,8 +2987,21 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
     }
     if let Some(display) = gtk::gdk::Display::default() {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{WORKSPACE_PICKER_CSS}\n{MENU_ITEM_CSS}\n{}", chrome_icon_css()));
+        css.load_from_string(&format!("{WORKSPACE_PICKER_CSS}\n{MENU_ITEM_CSS}"));
         gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        // The icon sizes follow the desktop's text scaling, also when it changes while the browser runs (menus pick it up when they
+        // are next built).
+        let icons = gtk::CssProvider::new();
+        let load = {
+            let icons = icons.clone();
+            move || {
+                let px = crate::icons::chrome_px();
+                icons.load_from_string(&chrome_icon_css(px, menu::pad_for(px)));
+            }
+        };
+        load();
+        gtk::style_context_add_provider_for_display(&display, &icons, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        gtk::Settings::for_display(&display).connect_gtk_xft_dpi_notify(move |_| load());
     }
     // Restored tabs that are still asleep are shown blurred.
     app.connect_startup(|_| {
@@ -3404,13 +3417,13 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
 /// which nearly vanishes against some window colours). Window colours override it with their own pair in `workspace_css`.
 const ADDRESS_SELECTION_CSS: &str = "headerbar entry text selection, headerbar entry text selection:focus-within { background-color: @accent_bg_color; color: @accent_fg_color; }";
 /// Icon sizes (docs/research/icons-lucide.md). A chrome button's own icon (an image directly inside a header bar button or a tab bar action
-/// button, never one in a popover opened from it) is `icons::CHROME_PX`, which sits inside the 24 px content box libadwaita already gives
-/// those buttons (the extensions bar's stock icon too; an extension's own artwork is already 20 px). A menu row
-/// (`menu::row`) has `menu::ROW_PAD` of left padding, so its larger leading icon leaves the label where it was. A `gtk::MenuButton` given an
-/// icon name puts the image in a box with its (hidden) arrow (`menubutton > button > box > image`), so each menu button selector has that form
-/// too: without it the main menu, downloads, recently swept and bookmarks buttons stayed at 16 px.
-fn chrome_icon_css() -> String {
-    let (px, class, pad) = (crate::icons::CHROME_PX, menu::ROW_CLASS, menu::ROW_PAD);
+/// button, never one in a popover opened from it) is `px`, 16 px times the text scaling factor (`icons::chrome_px`), which up to 150 % sits
+/// inside the 24 px content box libadwaita already gives those buttons (the extensions bar's icons too). A menu row (`menu::row`) has `pad`
+/// of left padding (`menu::pad_for`), so a larger leading icon leaves the label where it was. A `gtk::MenuButton` given an icon name puts
+/// the image in a box with its (hidden) arrow (`menubutton > button > box > image`), so each menu button selector has that form too:
+/// without it the main menu, downloads, recently swept and bookmarks buttons stayed at GTK's 16 px.
+fn chrome_icon_css(px: i32, pad: i32) -> String {
+    let class = menu::ROW_CLASS;
     format!(
         "headerbar box.start > button > image, headerbar box.end > button > image,\n\
          headerbar box.start > menubutton > button > image, headerbar box.end > menubutton > button > image,\n\
@@ -3683,8 +3696,9 @@ mod icon_css_tests {
 
     #[test]
     fn chrome_buttons_show_their_own_icon_larger_and_menu_rows_make_room() {
-        let css = chrome_icon_css();
-        assert!(css.contains(&format!("-gtk-icon-size: {}px", crate::icons::CHROME_PX)), "{css}");
+        let css = chrome_icon_css(20, 8);
+        assert!(css.contains("-gtk-icon-size: 20px;"), "{css}");
+        assert!(chrome_icon_css(16, 10).contains("-gtk-icon-size: 16px;"));
         // Only an image that is the button's own child: a descendant selector would also reach the rows of a popover opened from it.
         assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image") && css.contains(".browsah-find-bar > button > image"), "{css}");
         // A menu button with an icon name has a box between its button and the image (GTK's `gtk_menu_button_set_icon_name`).
@@ -3692,7 +3706,7 @@ mod icon_css_tests {
             assert!(css.contains(&format!("{place} > menubutton > button > box > image")), "{place}: {css}");
         }
         assert!(!css.contains("headerbar button image") && !css.contains("popover"), "{css}");
-        assert!(css.contains(&format!("button.{} {{ padding-left: {}px; }}", menu::ROW_CLASS, menu::ROW_PAD)), "{css}");
+        assert!(css.contains(&format!("button.{} {{ padding-left: 8px; }}", menu::ROW_CLASS)), "{css}");
     }
 }
 

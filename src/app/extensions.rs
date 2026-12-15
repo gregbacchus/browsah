@@ -54,7 +54,8 @@ impl Host {
         let button = gtk::MenuButton::builder().tooltip_text(ext.name.as_str()).popover(&popover).build();
         button.add_css_class("flat");
         match ext.icon.as_ref().and_then(|p| gtk::gdk::Texture::from_filename(p).ok()) {
-            Some(texture) => button.set_child(Some(&gtk::Image::builder().paintable(&texture).pixel_size(20).build())),
+            // No pixel size: the chrome icon size (`app::chrome_icon_css`) sizes it like the other buttons, and follows the text scaling.
+            Some(texture) => button.set_child(Some(&gtk::Image::builder().paintable(&texture).build())),
             None => crate::icons::bind(&button, crate::icons::PUZZLE),
         }
         Rc::new(Host { ext: ext.clone(), button, popover, holder, view: RefCell::new(None), shell: RefCell::new(Weak::new()) })
