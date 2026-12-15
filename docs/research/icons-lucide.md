@@ -24,11 +24,20 @@ derived from Feather are MIT; both texts are kept in `assets/icons/lucide/LICENS
 | A tab's status marker: unsaved work, playing | `pen-line`, `volume-2` |
 | Bookmarks menu button | `list-star`: `list-video` with its triangle replaced by a small filled star (`list-star.svg`, modified). The header star and the star icons in lists are unchanged |
 | Stop (toolbar, page menu) | `circle-stop` with the square filled instead of stroked (`circle-stop.svg`, modified; `fill` colour is set with the stroke colour) |
-| Recently swept button | the broom with sparkles supplied for it (`swept-broom.svg`; Lucide's own `brush-cleaning` and `broom-sparkles` are different drawings) |
+| Recently swept button | the broom with sparkles supplied for it (`swept-broom.svg`; Lucide's own `brush-cleaning` and `broom-sparkles` are different drawings). Its file had `stroke-width="1.5"`, which `icons::render` does not replace, so it stayed thinner than the rest after the stroke went to 2; it is now `2` like Lucide's files |
+| New tab (tab bar), open in a new tab (history rows) | `plus` |
+| Find bar: previous, next, close | `chevron-up`, `chevron-down`, `x`, at `icons::CHROME_PX` like the header buttons |
+| Downloads rows: cancel, open, show in folder, remove | `x`, `file`, `folder`, `trash-2` |
+| An extension with no icon of its own | `puzzle` |
+| Menu tick (current choice) | `check` |
+| Move-to-workspace dialog's chooser, copy in the configuration view | `ellipsis-vertical`, `copy` |
 
-Not converted yet, so still the stock symbolic icons: new tab, the downloads list's row buttons, find bar, tab group and
-pinned-tab icons, the window buttons. When converting, add the file and a line in `src/icons.rs`; the toolbar will look uneven until
-new tab follows.
+`chevron-up`, `puzzle`, `folder`, `file`, `ellipsis-vertical` and `check` (2026-12-15) were taken from the Lucide repository at tag
+`1.75.0` (`icons/<name>.svg`, the same drawing lucide-static publishes) with lucide-static's licence line and class added.
+
+Still stock symbolic icons: a tab's close button (it follows the tab bar's colour by itself; a bound icon made for a tab opened after the
+workspace tint was set would miss the tint override), the globe a tab or swept row shows when the page has no favicon, the crashed-tab
+page's warning, and the window buttons.
 
 ## How it works
 
@@ -53,7 +62,9 @@ new tab follows.
 | Menu rows (`menu::row`: main menu, page menu, tab and group menus, bookmarks, back/forward history, workspace picker) | 16 px | 20 px (`menu::LEAD`, +25 %) | Rows are already 24 px high inside. Sideways a larger icon would push every label right (and widen menus whose rows are at their natural width), so the 20 px icon takes 2 px of the button's left padding (10 to 8 px, `menu::ROW_PAD`) and 2 px of the gap (10 to 8 px, `menu::ROW_GAP`): the label starts at 36 px as before, the tick, chevron and shortcut keep their old size and gap |
 | Unchanged | | | Tabs (the favicon would push the title, and the close button is 20 px), extension artwork (20 px already), the address suggestions, history, recently swept, downloads and task manager lists, the find bar, the window buttons |
 
-The CSS is `chrome_icon_css` in `src/app/mod.rs`: it sizes only an image that is a chrome button's own child (`>` all the way), because a
+The CSS is `chrome_icon_css` in `src/app/mod.rs`: it sizes only an image that is a chrome button's own child (`>` all the way; a
+`gtk::MenuButton` with an icon name has a box in between, `menubutton > button > box > image`, which v0.10.0 missed, so the main menu,
+downloads, recently swept and bookmarks buttons stayed at 16 px), because a
 descendant selector such as `headerbar button image` also reaches the rows of a popover opened from that button. The stroke is set on the 24 px
 grid, so the 2 stroke is drawn 1.67 px wide at 20 px and 1.33 px at 16 px (the old 1.5 stroke was 1 px at 16 px, 1.5 px at 24 px).
 

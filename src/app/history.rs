@@ -110,7 +110,8 @@ impl Shell {
                             }
                         }
                     };
-                    let new_tab = gtk::Button::builder().icon_name("tab-new-symbolic").valign(gtk::Align::Center).has_frame(false).tooltip_text("Open in a new tab").build();
+                    let new_tab = gtk::Button::builder().valign(gtk::Align::Center).has_frame(false).tooltip_text("Open in a new tab").build();
+                    crate::icons::bind(&new_tab, crate::icons::PLUS);
                     new_tab.connect_clicked({
                         let open_here = open_here.clone();
                         move |_| open_here(true)

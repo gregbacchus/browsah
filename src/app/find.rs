@@ -18,10 +18,12 @@ impl Bar {
         let entry = gtk::SearchEntry::builder().hexpand(true).placeholder_text("Find in page").build();
         let label = gtk::Label::builder().label("").width_chars(10).build();
         label.add_css_class("dim-label");
-        let prev = gtk::Button::builder().icon_name("go-up-symbolic").tooltip_text("Previous match (Shift+Enter)").action_name("win.find-prev").build();
-        let next = gtk::Button::builder().icon_name("go-down-symbolic").tooltip_text("Next match (Enter)").action_name("win.find-next").build();
-        let close = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Close (Esc)").action_name("win.find-close").build();
-        for b in [&prev, &next, &close] {
+        let prev = gtk::Button::builder().tooltip_text("Previous match (Shift+Enter)").action_name("win.find-prev").build();
+        let next = gtk::Button::builder().tooltip_text("Next match (Enter)").action_name("win.find-next").build();
+        let close = gtk::Button::builder().tooltip_text("Close (Esc)").action_name("win.find-close").build();
+        // Lucide like the rest of the window, at the chrome buttons' size (`app::chrome_icon_css`).
+        for (b, icon) in [(&prev, crate::icons::CHEVRON_UP), (&next, crate::icons::CHEVRON_DOWN), (&close, crate::icons::X)] {
+            crate::icons::bind(b, icon);
             b.add_css_class("flat");
         }
         let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).css_classes(["browsah-find-bar"]).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();

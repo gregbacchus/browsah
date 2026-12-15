@@ -76,7 +76,8 @@ impl Shell {
             ("Move to workspace", "Open this page where the routing rules send it, as a tab")
         };
         let move_button = gtk::Button::builder().label(move_label).tooltip_text(move_tip).build();
-        let choose = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Choose a workspace").build();
+        let choose = gtk::MenuButton::builder().tooltip_text("Choose a workspace").build();
+        crate::icons::bind(&choose, crate::icons::ELLIPSIS_VERTICAL);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let popover = gtk::Popover::new();
         header.pack_start(&move_button);

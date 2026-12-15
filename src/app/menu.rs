@@ -80,7 +80,7 @@ pub(super) fn row(label: &str, lead: &impl IsA<gtk::Widget>, shortcut: Option<&s
         row.append(&gtk::Label::builder().label(keys).css_classes(["dim-label", "caption"]).margin_start(18 + TRAIL_MARGIN).build());
     }
     if checked {
-        row.append(&trail_image(gtk::Image::from_icon_name("object-select-symbolic")));
+        row.append(&trail_image(tick()));
     }
     if chevron {
         let image = gtk::Image::new();
@@ -91,6 +91,13 @@ pub(super) fn row(label: &str, lead: &impl IsA<gtk::Widget>, shortcut: Option<&s
     // Added, not set: `css_classes` would replace the `flat` class that `has_frame(false)` gives.
     button.add_css_class(ROW_CLASS);
     button
+}
+
+/// The tick that marks a row as the current choice: Lucide's `check`, like the other menu icons.
+pub(super) fn tick() -> gtk::Image {
+    let image = gtk::Image::new();
+    crate::icons::bind(&image, crate::icons::CHECK);
+    image
 }
 
 /// A tick or chevron at a row's end, at its old size and distance from the label.

@@ -2007,7 +2007,7 @@ fn build(app: &adw::Application, opts: &Options, cfg: &Config, start_url: &str, 
     // No menu model on the view: the tab menu is ours (`Shell::show_tab_menu`), and libadwaita would open its own popover as well.
     let tab_menu = gio::Menu::new();
     let tab_bar = tabstrip::TabStrip::new(&tab_view);
-    let new_tab_button = icon_button("tab-new-symbolic", "New tab (Ctrl+T)", "win.new-tab");
+    let new_tab_button = icon_button(crate::icons::PLUS, "New tab (Ctrl+T)", "win.new-tab");
     new_tab_button.add_css_class("browsah-new-tab");
     // No "+" without an address bar to type in: a hidden or read-only address bar means no new-tab button either.
     new_tab_button.set_visible(nav.new_tab_button && ws_config.tabs.allow_new && nav.address_bar == crate::workspace::AddressBar::Editable);
@@ -3406,14 +3406,18 @@ const ADDRESS_SELECTION_CSS: &str = "headerbar entry text selection, headerbar e
 /// Icon sizes (docs/research/icons-lucide.md). A chrome button's own icon (an image directly inside a header bar button or a tab bar action
 /// button, never one in a popover opened from it) is `icons::CHROME_PX`, which sits inside the 24 px content box libadwaita already gives
 /// those buttons (the extensions bar's stock icon too; an extension's own artwork is already 20 px). A menu row
-/// (`menu::row`) has `menu::ROW_PAD` of left padding, so its larger leading icon leaves the label where it was.
+/// (`menu::row`) has `menu::ROW_PAD` of left padding, so its larger leading icon leaves the label where it was. A `gtk::MenuButton` given an
+/// icon name puts the image in a box with its (hidden) arrow (`menubutton > button > box > image`), so each menu button selector has that form
+/// too: without it the main menu, downloads, recently swept and bookmarks buttons stayed at 16 px.
 fn chrome_icon_css() -> String {
     let (px, class, pad) = (crate::icons::CHROME_PX, menu::ROW_CLASS, menu::ROW_PAD);
     format!(
         "headerbar box.start > button > image, headerbar box.end > button > image,\n\
          headerbar box.start > menubutton > button > image, headerbar box.end > menubutton > button > image,\n\
-         headerbar box.end > box > menubutton > button > image,\n\
-         tabstrip .slot > button > image, tabstrip .slot > menubutton > button > image {{ -gtk-icon-size: {px}px; }}\n\
+         headerbar box.start > menubutton > button > box > image, headerbar box.end > menubutton > button > box > image,\n\
+         headerbar box.end > box > menubutton > button > image, headerbar box.end > box > menubutton > button > box > image,\n\
+         tabstrip .slot > button > image, tabstrip .slot > menubutton > button > image, tabstrip .slot > menubutton > button > box > image,\n\
+         .browsah-find-bar > button > image {{ -gtk-icon-size: {px}px; }}\n\
          button.{class} {{ padding-left: {pad}px; }}\n"
     )
 }
@@ -3682,7 +3686,11 @@ mod icon_css_tests {
         let css = chrome_icon_css();
         assert!(css.contains(&format!("-gtk-icon-size: {}px", crate::icons::CHROME_PX)), "{css}");
         // Only an image that is the button's own child: a descendant selector would also reach the rows of a popover opened from it.
-        assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image"), "{css}");
+        assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image") && css.contains(".browsah-find-bar > button > image"), "{css}");
+        // A menu button with an icon name has a box between its button and the image (GTK's `gtk_menu_button_set_icon_name`).
+        for place in ["headerbar box.start", "headerbar box.end", "headerbar box.end > box", "tabstrip .slot"] {
+            assert!(css.contains(&format!("{place} > menubutton > button > box > image")), "{place}: {css}");
+        }
         assert!(!css.contains("headerbar button image") && !css.contains("popover"), "{css}");
         assert!(css.contains(&format!("button.{} {{ padding-left: {}px; }}", menu::ROW_CLASS, menu::ROW_PAD)), "{css}");
     }
