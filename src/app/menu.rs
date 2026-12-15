@@ -29,9 +29,6 @@ pub(super) fn lead_px() -> i32 {
 pub(super) fn pad_for(lead: i32) -> i32 {
     ((10 + 16 + 10 - lead) / 2).max(4)
 }
-pub(super) fn row_pad() -> i32 {
-    pad_for(lead_px())
-}
 pub(super) fn row_gap() -> i32 {
     pad_for(lead_px())
 }
@@ -40,7 +37,7 @@ const TRAIL: i32 = 16;
 fn trail_margin() -> i32 {
     10 - row_gap()
 }
-/// The CSS class of a menu row (`row`), which gets the `row_pad` left padding (`app::chrome_icon_css`).
+/// The CSS class of a menu row (`row`), which gets the `pad_for` left padding (`app::chrome_icon_css`).
 pub(super) const ROW_CLASS: &str = "browsah-menu-row";
 
 /// A menu item that runs `action` (a detailed name such as `win.print`), with an optional Lucide icon.
