@@ -145,8 +145,9 @@ fn status_text(row: &Row) -> String {
     }
 }
 
-fn icon_button(icon: &str, tip: &str) -> gtk::Button {
-    let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).has_frame(false).valign(gtk::Align::Center).build();
+fn icon_button(icon: crate::icons::Icon, tip: &str) -> gtk::Button {
+    let b = gtk::Button::builder().tooltip_text(tip).has_frame(false).valign(gtk::Align::Center).build();
+    crate::icons::bind(&b, icon);
     b.add_css_class("flat");
     b
 }
@@ -175,7 +176,7 @@ fn row_widget(row: &Row) -> gtk::Box {
     let path = row.path.clone();
     match &row.state {
         RowState::Active { .. } => {
-            let cancel = icon_button("process-stop-symbolic", "Cancel the download");
+            let cancel = icon_button(crate::icons::X, "Cancel the download");
             let handle = row.cancel.clone();
             cancel.connect_clicked(move |_| {
                 if let Some(h) = &handle {
@@ -186,7 +187,7 @@ fn row_widget(row: &Row) -> gtk::Box {
         }
         _ => {
             if row.state == RowState::Done && path.as_ref().is_some_and(|p| p.exists()) {
-                let open = icon_button("document-open-symbolic", "Open the file");
+                let open = icon_button(crate::icons::FILE, "Open the file");
                 let p = path.clone();
                 open.connect_clicked(move |_| {
                     if let Some(p) = &p {
@@ -194,7 +195,7 @@ fn row_widget(row: &Row) -> gtk::Box {
                     }
                 });
                 outer.append(&open);
-                let show = icon_button("folder-symbolic", "Show in folder");
+                let show = icon_button(crate::icons::FOLDER, "Show in folder");
                 let p = path.clone();
                 show.connect_clicked(move |_| {
                     if let Some(p) = &p {
@@ -203,7 +204,7 @@ fn row_widget(row: &Row) -> gtk::Box {
                 });
                 outer.append(&show);
             }
-            let remove = icon_button("edit-delete-symbolic", "Remove from the list (the file is kept)");
+            let remove = icon_button(crate::icons::TRASH_2, "Remove from the list (the file is kept)");
             remove.connect_clicked(move |_| remove_row(key, db_id));
             outer.append(&remove);
         }

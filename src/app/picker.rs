@@ -185,7 +185,7 @@ impl Ui {
                 row.append(&gtk::Label::builder().label("open").css_classes(["dim-label", "caption"]).margin_start(10 - super::menu::ROW_GAP).build());
             }
             if is_current {
-                row.append(&super::menu::trail_image(gtk::Image::from_icon_name("object-select-symbolic")));
+                row.append(&super::menu::trail_image(super::menu::tick()));
             }
             let b = gtk::Button::builder().child(&row).has_frame(false).tooltip_text(id.unwrap_or(name)).build();
             b.add_css_class(super::menu::ROW_CLASS);

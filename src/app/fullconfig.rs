@@ -106,7 +106,8 @@ impl Shell {
         body.append(&scroll);
         let header = adw::HeaderBar::new();
         let save = gtk::Button::builder().label("Save over the file\u{2026}").css_classes(["suggested-action"]).tooltip_text("Replace the real file with this text").build();
-        let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy all").build();
+        let copy = gtk::Button::builder().tooltip_text("Copy all").build();
+        crate::icons::bind(&copy, crate::icons::COPY);
         header.pack_start(&save);
         header.pack_end(&copy);
         let toasts = adw::ToastOverlay::new();

@@ -87,10 +87,16 @@ icon!(CHEVRON_RIGHT, "chevron-right", "go-next-symbolic");
 icon!(CHEVRON_DOWN, "chevron-down", "pan-down-symbolic");
 icon!(PLUS, "plus", "list-add-symbolic");
 icon!(CHEVRON_LEFT, "chevron-left", "go-previous-symbolic");
+icon!(CHEVRON_UP, "chevron-up", "go-up-symbolic");
+icon!(PUZZLE, "puzzle", "application-x-addon-symbolic");
+icon!(FOLDER, "folder", "folder-symbolic");
+icon!(FILE, "file", "document-open-symbolic");
+icon!(ELLIPSIS_VERTICAL, "ellipsis-vertical", "view-more-symbolic");
+icon!(CHECK, "check", "object-select-symbolic");
 /// The bookmarked star: Lucide's star painted in.
 pub const STAR_FILLED: Icon = Icon { id: "star-filled", filled: true, ..STAR };
 
-pub const ALL: &[Icon] = &[ROTATE_CW, ARROW_LEFT, ARROW_RIGHT, STAR_PLUS, STAR, STAR_FILLED, ARROW_DOWN_TO_LINE, MENU, LAYOUT_GRID_CIRCLES, ROTATE_CCW_CLOCK, TRASH, PEN_LINE, SWEPT_BROOM, EXTERNAL_LINK, APP_WINDOW, USERS, PICTURE_IN_PICTURE_2, LINK, LINK_2, TEXT_CURSOR, DOWNLOAD, IMAGE, COPY, SEARCH, TEXT_SELECT, BOOK_PLUS, UNDO_2, REDO_2, SCISSORS, CLIPBOARD_PASTE, TRASH_2, X, CIRCLE_STOP, LIST_STAR, SPLIT_RIGHT, ACTIVITY, REFRESH_CW_OFF, FILE_DOWN, PRINTER, CODE_XML, BUG, PLAY, PAUSE, VOLUME_X, VOLUME_2, REPEAT, SLIDERS_HORIZONTAL, CHEVRON_RIGHT, CHEVRON_LEFT, CHEVRON_DOWN, PLUS];
+pub const ALL: &[Icon] = &[ROTATE_CW, ARROW_LEFT, ARROW_RIGHT, STAR_PLUS, STAR, STAR_FILLED, ARROW_DOWN_TO_LINE, MENU, LAYOUT_GRID_CIRCLES, ROTATE_CCW_CLOCK, TRASH, PEN_LINE, SWEPT_BROOM, EXTERNAL_LINK, APP_WINDOW, USERS, PICTURE_IN_PICTURE_2, LINK, LINK_2, TEXT_CURSOR, DOWNLOAD, IMAGE, COPY, SEARCH, TEXT_SELECT, BOOK_PLUS, UNDO_2, REDO_2, SCISSORS, CLIPBOARD_PASTE, TRASH_2, X, CIRCLE_STOP, LIST_STAR, SPLIT_RIGHT, ACTIVITY, REFRESH_CW_OFF, FILE_DOWN, PRINTER, CODE_XML, BUG, PLAY, PAUSE, VOLUME_X, VOLUME_2, REPEAT, SLIDERS_HORIZONTAL, CHEVRON_RIGHT, CHEVRON_LEFT, CHEVRON_DOWN, PLUS, CHEVRON_UP, PUZZLE, FOLDER, FILE, ELLIPSIS_VERTICAL, CHECK];
 
 /// The icon with this Lucide id.
 pub fn by_id(id: &str) -> Option<Icon> {

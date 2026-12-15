@@ -2007,7 +2007,7 @@ fn build(app: &adw::Application, opts: &Options, cfg: &Config, start_url: &str, 
     // No menu model on the view: the tab menu is ours (`Shell::show_tab_menu`), and libadwaita would open its own popover as well.
     let tab_menu = gio::Menu::new();
     let tab_bar = tabstrip::TabStrip::new(&tab_view);
-    let new_tab_button = icon_button("tab-new-symbolic", "New tab (Ctrl+T)", "win.new-tab");
+    let new_tab_button = icon_button(crate::icons::PLUS, "New tab (Ctrl+T)", "win.new-tab");
     new_tab_button.add_css_class("browsah-new-tab");
     // No "+" without an address bar to type in: a hidden or read-only address bar means no new-tab button either.
     new_tab_button.set_visible(nav.new_tab_button && ws_config.tabs.allow_new && nav.address_bar == crate::workspace::AddressBar::Editable);
@@ -3413,7 +3413,8 @@ fn chrome_icon_css() -> String {
         "headerbar box.start > button > image, headerbar box.end > button > image,\n\
          headerbar box.start > menubutton > button > image, headerbar box.end > menubutton > button > image,\n\
          headerbar box.end > box > menubutton > button > image,\n\
-         tabstrip .slot > button > image, tabstrip .slot > menubutton > button > image {{ -gtk-icon-size: {px}px; }}\n\
+         tabstrip .slot > button > image, tabstrip .slot > menubutton > button > image,\n\
+         .browsah-find-bar > button > image {{ -gtk-icon-size: {px}px; }}\n\
          button.{class} {{ padding-left: {pad}px; }}\n"
     )
 }
@@ -3682,7 +3683,7 @@ mod icon_css_tests {
         let css = chrome_icon_css();
         assert!(css.contains(&format!("-gtk-icon-size: {}px", crate::icons::CHROME_PX)), "{css}");
         // Only an image that is the button's own child: a descendant selector would also reach the rows of a popover opened from it.
-        assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image"), "{css}");
+        assert!(css.contains("headerbar box.end > menubutton > button > image") && css.contains("tabstrip .slot > button > image") && css.contains(".browsah-find-bar > button > image"), "{css}");
         assert!(!css.contains("headerbar button image") && !css.contains("popover"), "{css}");
         assert!(css.contains(&format!("button.{} {{ padding-left: {}px; }}", menu::ROW_CLASS, menu::ROW_PAD)), "{css}");
     }

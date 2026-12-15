@@ -55,7 +55,7 @@ impl Host {
         button.add_css_class("flat");
         match ext.icon.as_ref().and_then(|p| gtk::gdk::Texture::from_filename(p).ok()) {
             Some(texture) => button.set_child(Some(&gtk::Image::builder().paintable(&texture).pixel_size(20).build())),
-            None => button.set_icon_name("application-x-addon-symbolic"),
+            None => crate::icons::bind(&button, crate::icons::PUZZLE),
         }
         Rc::new(Host { ext: ext.clone(), button, popover, holder, view: RefCell::new(None), shell: RefCell::new(Weak::new()) })
     }
