@@ -1,6 +1,6 @@
 //! Lucide icons (docs/research/icons-lucide.md): the toolbar and list icons are Lucide's, drawn from a 24 px grid with Lucide's own 2 stroke
-//! (the proportions), shown at `CHROME_PX` on the header bar and tab bar buttons and at `menu::LEAD` in menu rows (both larger than
-//! GTK's usual 16 px, in room the buttons and rows already had).
+//! (the proportions), shown at `chrome_px()` on the header bar and tab bar buttons and in menu rows: GTK's usual 16 px times the
+//! desktop's text scaling factor, so they grow with the text (20 px at 125 %).
 //!
 //! GTK repaints a *symbolic* icon as filled shapes, which fills outline icons, so these are installed as ordinary icons, one file per
 //! colour (dark and light style) in the cache folder, and every widget bound with `bind` follows the style. The SVGs themselves are
@@ -13,13 +13,35 @@ use std::rc::Rc;
 
 /// The grid every icon is drawn on (its `viewBox`). It is shown at whatever size the widget asks for.
 pub const SIZE: i32 = 24;
-/// The size of the icons on the window's chrome buttons (header bar, tab bar, extensions): 25 % above GTK's usual 16 px (24 px, the
-/// whole 24 px content box libadwaita gives an image button, looked too large). It sits inside that content box (34 px with its 5 px
-/// padding) and the tab bar's 34 px action buttons, so no button and nothing beside it moves (`app::chrome_icon_css`,
-/// docs/research/icons-lucide.md).
-pub const CHROME_PX: i32 = 20;
-const _: () = assert!(CHROME_PX * 4 == 16 * 5, "25 % above 16 px");
-/// The stroke width on that grid: Lucide's own 2, drawn 1.67 px wide at `CHROME_PX` and 1.33 px at 16 px (asked for thicker lines than 1.5).
+/// The icons' size before text scaling: GTK's usual 16 px. On the window's chrome buttons (header bar, tab bar, extensions) and in menu
+/// rows it is multiplied by the desktop's text scaling factor (`chrome_px`), so an icon keeps its size next to the text: 16 px at 100 %,
+/// 20 px at 125 %. Up to 150 % (24 px) it sits inside the 24 px content box libadwaita gives an image button (34 px with its 5 px padding)
+/// and the tab bar's 34 px action buttons, so no button moves (`app::chrome_icon_css`, docs/research/icons-lucide.md).
+pub const NOMINAL_PX: i32 = 16;
+
+/// The icon size for a text scaling factor: `NOMINAL_PX` times the factor, rounded, kept between 12 and 48 px.
+pub fn px_for_scale(scale: f64) -> i32 {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    ((f64::from(NOMINAL_PX) * scale).round() as i32).clamp(12, 48)
+}
+
+/// The desktop's text scaling factor (GNOME's Large Text and text scaling setting). GTK gets it as `gtk-xft-dpi`, which is 96 × the
+/// factor × 1024 (`gdk/wayland/gdksettings-wayland.c`); 1 when GTK has no value.
+pub fn text_scale() -> f64 {
+    gtk::Settings::default().map_or(1.0, |s| scale_from_xft_dpi(s.gtk_xft_dpi()))
+}
+
+/// `gtk-xft-dpi` (1/1024ths of a dot per inch, -1 for unset) as a text scaling factor.
+pub fn scale_from_xft_dpi(xft_dpi: i32) -> f64 {
+    if xft_dpi > 0 { f64::from(xft_dpi) / (96.0 * 1024.0) } else { 1.0 }
+}
+
+/// The size of the icons on the chrome buttons and in menu rows now (`px_for_scale` of `text_scale`).
+pub fn chrome_px() -> i32 {
+    px_for_scale(text_scale())
+}
+
+/// The stroke width on that grid: Lucide's own 2, drawn 1.33 px wide at 16 px and 1.67 px at 20 px (asked for thicker lines than 1.5).
 pub const STROKE: f32 = 2.0;
 
 /// One icon: its file, what to draw as a fallback if the files cannot be written, and whether the shape is filled.
@@ -357,6 +379,20 @@ pub fn bind(widget: &impl IsA<glib::Object>, icon: Icon) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_are_16_px_times_the_text_scaling_factor() {
+        assert_eq!(px_for_scale(1.0), 16);
+        assert_eq!(px_for_scale(1.25), 20);
+        assert_eq!(px_for_scale(1.5), 24);
+        assert_eq!(px_for_scale(1.1), 18);
+        assert_eq!(px_for_scale(0.0), 16);
+        assert_eq!(px_for_scale(f64::NAN), 16);
+        assert_eq!(px_for_scale(10.0), 48);
+        assert_eq!(scale_from_xft_dpi(96 * 1024), 1.0);
+        assert_eq!(scale_from_xft_dpi(120 * 1024), 1.25);
+        assert_eq!(scale_from_xft_dpi(-1), 1.0);
+    }
 
     #[test]
     fn an_icon_is_drawn_on_the_24px_grid_with_the_2_stroke_in_the_given_colour() {

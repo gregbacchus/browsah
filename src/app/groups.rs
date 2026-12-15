@@ -496,9 +496,9 @@ impl Shell {
         let popover = gtk::Popover::builder().has_arrow(false).autohide(true).build();
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(260).build();
         // The heading's name stays where it was (12 + 16 + 10) with the dot at the menu rows' size.
-        let heading = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(menu::ROW_GAP).margin_start(12 + 16 + 10 - menu::LEAD - menu::ROW_GAP).margin_end(12).margin_top(6).margin_bottom(6).build();
+        let heading = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(menu::row_gap()).margin_start(12 + 16 + 10 - menu::lead_px() - menu::row_gap()).margin_end(12).margin_top(6).margin_bottom(6).build();
         let dot = gtk::Image::from_gicon(&dot_icon(&group.color));
-        dot.set_pixel_size(menu::LEAD);
+        dot.set_pixel_size(menu::lead_px());
         heading.append(&dot);
         let name = if group.name.is_empty() { "Tab group".to_owned() } else { group.name.clone() };
         heading.append(&gtk::Label::builder().label(&name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["dim-label"]).build());
@@ -524,7 +524,7 @@ impl Shell {
                 let lead = match member.favicon.borrow().as_ref() {
                     Some(tex) => {
                         let image = gtk::Image::from_paintable(Some(tex));
-                        image.set_pixel_size(menu::LEAD);
+                        image.set_pixel_size(menu::lead_px());
                         image.upcast()
                     }
                     None => menu::icon_widget(Some("link")),

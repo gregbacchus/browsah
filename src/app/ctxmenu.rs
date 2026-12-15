@@ -14,7 +14,7 @@ use std::sync::Arc;
 fn badge(color: Option<&str>) -> gtk::Image {
     let icon = gio::BytesIcon::new(&glib::Bytes::from_owned(crate::picker::badge_svg(color).into_bytes()));
     let image = gtk::Image::from_gicon(&icon);
-    image.set_pixel_size(super::menu::LEAD);
+    image.set_pixel_size(super::menu::lead_px());
     image
 }
 
@@ -138,7 +138,7 @@ impl Shell {
                     for item in items {
                         // A row of icon-only buttons, like the toolbar: the icon fills the button's 24 px content box.
                         let image = gtk::Image::new();
-                        image.set_pixel_size(crate::icons::CHROME_PX);
+                        image.set_pixel_size(crate::icons::chrome_px());
                         if let Some(icon) = item.icon.and_then(crate::icons::by_id) {
                             crate::icons::bind(&image, icon);
                         }

@@ -121,10 +121,10 @@ impl Shell {
 
 /// A row of the history menu: the page's icon (remembered per site) or a generic one, then its title.
 fn history_row(text: &str, url: Option<&str>) -> gtk::Button {
-    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::ROW_GAP).build();
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::row_gap()).build();
     match url.and_then(super::favicon::small_image) {
         Some(icon) => {
-            icon.set_pixel_size(super::menu::LEAD);
+            icon.set_pixel_size(super::menu::lead_px());
             row.append(&icon);
         }
         None => row.append(&super::menu::icon_widget(Some("link-2"))),
