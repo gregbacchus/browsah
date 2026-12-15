@@ -124,7 +124,7 @@ fn history_row(text: &str, url: Option<&str>) -> gtk::Button {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(super::menu::row_gap()).build();
     match url.and_then(super::favicon::small_image) {
         Some(icon) => {
-            icon.set_pixel_size(super::menu::lead());
+            icon.set_pixel_size(super::menu::lead_px());
             row.append(&icon);
         }
         None => row.append(&super::menu::icon_widget(Some("link-2"))),

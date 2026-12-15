@@ -76,7 +76,7 @@ All menus look and behave the same. GTK's own `PopoverMenu` cannot show an icon 
   application's accelerators. A missing action is shown dimmed. The model stays readable by the self-tests.
 - **Hand-built lists** (a page menu, a bookmark menu, a chooser) use `menu::row(label, &lead, shortcut, checked, enabled, chevron)`
   for every row, never a bare `gtk::Button` with a label (that centres the label and has no icon).
-- **Every row has a Lucide icon** (`menu::icon_widget(Some(id))`, `menu::lead()` px; `None` is a spacer of that width so labels line up, used only when no icon
+- **Every row has a Lucide icon** (`menu::icon_widget(Some(id))`, `menu::lead_px()` px; `None` is a spacer of that width so labels line up, used only when no icon
   fits). New icons: see the icons rule below. Labels are left-aligned (`xalign(0)`), ellipsized, in **regular weight**
   (`MENU_ITEM_CSS` covers every popover; docs/research/menu-item-weight.md). **No bold text in any popup or menu**, headings
   included (use `dim-label`/`caption` to set a heading apart). `check_no_bold` in `selftest.rs` walks every label of a popup and fails on

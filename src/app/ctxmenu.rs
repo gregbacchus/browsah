@@ -14,7 +14,7 @@ use std::sync::Arc;
 fn badge(color: Option<&str>) -> gtk::Image {
     let icon = gio::BytesIcon::new(&glib::Bytes::from_owned(crate::picker::badge_svg(color).into_bytes()));
     let image = gtk::Image::from_gicon(&icon);
-    image.set_pixel_size(super::menu::lead());
+    image.set_pixel_size(super::menu::lead_px());
     image
 }
 

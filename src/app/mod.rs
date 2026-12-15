@@ -684,7 +684,7 @@ impl Shell {
         for b in &marks {
             let lead: gtk::Widget = match favicon::small_image(&b.url) {
                 Some(icon) => {
-                    icon.set_pixel_size(menu::lead());
+                    icon.set_pixel_size(menu::lead_px());
                     icon.upcast()
                 }
                 None => menu::icon_widget(Some("link-2")),

@@ -1,6 +1,6 @@
 //! The one way to draw a menu (read AGENTS.md, "Menus", before adding one).
 //!
-//! Every menu is a `gtk::Popover` of left-aligned rows: a Lucide icon (or a `lead()` px spacer, so labels line up), the label in regular
+//! Every menu is a `gtk::Popover` of left-aligned rows: a Lucide icon (or a `lead_px()` px spacer, so labels line up), the label in regular
 //! weight, the shortcut dimmed on the right, a chevron on a submenu. GTK's own `PopoverMenu` cannot show an icon beside a label, so a
 //! menu described as a `gio::MenuModel` is *drawn by us* with `popover`: the model carries each item's Lucide id in the `ICON`
 //! attribute (and a group colour dot in `DOT`), sections become separators and submenus become pages of a `Stack`.
@@ -20,7 +20,7 @@ pub(super) const DOT: &str = "browsah-dot";
 
 /// The size of a row's leading image (icon, favicon, badge, dot, spacer): the same as the chrome buttons' icons, 16 px times the text
 /// scaling factor (`crate::icons::chrome_px`).
-pub(super) fn lead() -> i32 {
+pub(super) fn lead_px() -> i32 {
     crate::icons::chrome_px()
 }
 /// The row button's left padding, and the gap between the row's parts, for a leading image of `lead` px. libadwaita's button has 10 px of
@@ -30,10 +30,10 @@ pub(super) fn pad_for(lead: i32) -> i32 {
     ((10 + 16 + 10 - lead) / 2).max(4)
 }
 pub(super) fn row_pad() -> i32 {
-    pad_for(lead())
+    pad_for(lead_px())
 }
 pub(super) fn row_gap() -> i32 {
-    pad_for(lead())
+    pad_for(lead_px())
 }
 /// The size of the small marks at a row's end (the tick, a submenu's chevron): unchanged, with the 10 px gap they had.
 const TRAIL: i32 = 16;
@@ -62,9 +62,9 @@ pub(super) fn targeted(label: &str, action: &str, target: &glib::Variant, icon: 
     item
 }
 
-/// The leading image of a row (`lead()` px): the icon, or empty space of the same size.
+/// The leading image of a row (`lead_px()` px): the icon, or empty space of the same size.
 pub(super) fn icon_widget(icon: Option<&str>) -> gtk::Widget {
-    icon_widget_at(icon, lead())
+    icon_widget_at(icon, lead_px())
 }
 
 /// A Lucide icon of `size` px, or empty space of that width (for lists that are not menu rows, such as the address suggestions).
@@ -119,7 +119,7 @@ pub(super) fn trail_image(image: gtk::Image) -> gtk::Image {
 fn dot(color: &str) -> gtk::Image {
     let icon = gio::BytesIcon::new(&glib::Bytes::from_owned(crate::groups::dot_svg(color).into_bytes()));
     let image = gtk::Image::from_gicon(&icon);
-    image.set_pixel_size(lead());
+    image.set_pixel_size(lead_px());
     image
 }
 
@@ -229,7 +229,7 @@ impl Ctx {
         let lead = match lead.downcast_ref::<gtk::Image>().and_then(|i| i.gicon()) {
             Some(gicon) => {
                 let image = gtk::Image::from_gicon(&gicon);
-                image.set_pixel_size(lead());
+                image.set_pixel_size(lead_px());
                 image.upcast()
             }
             None => lead.clone(),
