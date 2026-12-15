@@ -229,6 +229,21 @@ impl TabStrip {
             .collect()
     }
 
+    /// For the self-test: (tab width, room between the close button's right edge and the tab's) of each ordinary tab whose close
+    /// button is shown.
+    pub fn probe_close_right_gap(&self) -> Vec<(i32, i32)> {
+        let items: Vec<Rc<Item>> = self.imp().items.borrow().clone();
+        items
+            .iter()
+            .filter(|it| !it.page.is_pinned() && it.close.is_visible())
+            .filter_map(|it| {
+                let b = it.close.compute_bounds(&it.widget)?;
+                let tab = it.widget.width();
+                Some((tab, tab - (b.x() + b.width()).round() as i32))
+            })
+            .collect()
+    }
+
     /// Hide (or show again) a page's close button: a workspace's full-size pin cannot be closed.
     pub fn set_page_closable(&self, page: &adw::TabPage, closable: bool) {
         let mut v = self.imp().not_closable.borrow_mut();
@@ -408,7 +423,7 @@ impl TabStrip {
         let spinner = gtk::Spinner::new();
         let title = gtk::Label::builder().hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).xalign(0.5).css_classes(["tab-title"]).build();
         let indicator = gtk::Button::builder().valign(gtk::Align::Center).css_classes(["flat", "tab-indicator"]).focusable(false).focus_on_click(false).build();
-        let close = gtk::Button::builder().valign(gtk::Align::Center).child(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(16).build()).css_classes(["flat", "tab-close-button"]).focusable(false).focus_on_click(false).tooltip_text("Close tab").build();
+        let close = gtk::Button::builder().valign(gtk::Align::Center).halign(gtk::Align::End).child(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(16).build()).css_classes(["flat", "tab-close-button"]).focusable(false).focus_on_click(false).tooltip_text("Close tab").build();
         widget.append(&icon);
         widget.append(&spinner);
         widget.append(&indicator);
@@ -531,6 +546,9 @@ impl TabStrip {
         let icon_fits = !hover_close || width - 2 * NARROW_PAD - close_w - 4 >= 16;
         it.icon.set_visible(icon_fits && !loading && (icon.is_some() || narrow || pinned));
         it.spinner.set_visible(loading && icon_fits);
+        // When the icon gives way, the close button is the only thing left in the tab: it expands (aligned to the end) so it stays
+        // at the right, where it is in every wider tab, instead of falling to the left of the box.
+        it.close.set_hexpand(hover_close && !icon_fits);
         if narrow && !pinned {
             it.widget.add_css_class("narrow");
         } else {

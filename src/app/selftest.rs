@@ -4585,6 +4585,10 @@ async fn run_tabwidth(shell: &Rc<Shell>, r: &mut Report) {
     shot(&shell.window, "tabwidth-hover");
     let bad: Vec<_> = hovered.iter().filter(|(w, c)| *w < 72 && !c.is_some_and(|c| c > 0 && c * 2 <= *w)).collect();
     r.check("a narrow tab shows a close button on hover that is at most half the tab", !hovered.is_empty() && bad.is_empty(), || format!("{bad:?} of {hovered:?}"));
+    // The close button stays at the right of a narrow tab, also when the tab is too narrow for its icon as well.
+    let gaps = shell.tab_bar.probe_close_right_gap();
+    let left: Vec<_> = gaps.iter().filter(|(w, gap)| *w < 72 && *gap > 6).collect();
+    r.check("a narrow tab's close button is at its right, not its left", !gaps.is_empty() && left.is_empty(), || format!("{left:?} of {gaps:?}"));
     let hidden = shell.tab_bar.probe_hover(false);
     r.check("a narrow tab shows no close button without hover", hidden.iter().all(|(w, c)| *w >= 72 || c.is_none()), || format!("{hidden:?}"));
     cfg.tab_min_width = None;
