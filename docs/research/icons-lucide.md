@@ -62,7 +62,9 @@ page's warning, and the window buttons.
 | Menu rows (`menu::row`: main menu, page menu, tab and group menus, bookmarks, back/forward history, workspace picker) | 16 px | 20 px (`menu::LEAD`, +25 %) | Rows are already 24 px high inside. Sideways a larger icon would push every label right (and widen menus whose rows are at their natural width), so the 20 px icon takes 2 px of the button's left padding (10 to 8 px, `menu::ROW_PAD`) and 2 px of the gap (10 to 8 px, `menu::ROW_GAP`): the label starts at 36 px as before, the tick, chevron and shortcut keep their old size and gap |
 | Unchanged | | | Tabs (the favicon would push the title, and the close button is 20 px), extension artwork (20 px already), the address suggestions, history, recently swept, downloads and task manager lists, the find bar, the window buttons |
 
-The CSS is `chrome_icon_css` in `src/app/mod.rs`: it sizes only an image that is a chrome button's own child (`>` all the way), because a
+The CSS is `chrome_icon_css` in `src/app/mod.rs`: it sizes only an image that is a chrome button's own child (`>` all the way; a
+`gtk::MenuButton` with an icon name has a box in between, `menubutton > button > box > image`, which v0.10.0 missed, so the main menu,
+downloads, recently swept and bookmarks buttons stayed at 16 px), because a
 descendant selector such as `headerbar button image` also reaches the rows of a popover opened from that button. The stroke is set on the 24 px
 grid, so the 2 stroke is drawn 1.67 px wide at 20 px and 1.33 px at 16 px (the old 1.5 stroke was 1 px at 16 px, 1.5 px at 24 px).
 
