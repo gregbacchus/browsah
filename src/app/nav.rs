@@ -3,7 +3,7 @@
 
 /// Schemes accepted exactly as typed. `javascript:` is deliberately not here: typing it in the
 /// address bar is a classic way to be tricked into running a script, so it is searched for.
-const EXPLICIT: &[&str] = &["http://", "https://", "file://", "about:", "data:", "view-source:", "chrome://", "blob:"];
+const EXPLICIT: &[&str] = &["http://", "https://", "file:", "about:", "data:", "view-source:", "chrome://", "blob:"];
 
 pub fn resolve(input: &str, search_url: &str) -> String {
     let text = input.trim();
@@ -14,11 +14,34 @@ pub fn resolve(input: &str, search_url: &str) -> String {
     if EXPLICIT.iter().any(|s| lower.starts_with(s)) {
         return text.to_owned();
     }
+    if let Some(url) = file_url(text) {
+        return url;
+    }
     if !text.chars().any(char::is_whitespace) && looks_like_host(text) {
         let scheme = if is_local(text) { "http://" } else { "https://" };
         return format!("{scheme}{text}");
     }
     search_url.replace("{query}", &percent_encode(text))
+}
+
+/// A local path typed as `/abs/path` or `~/path` becomes a `file://` URL (spaces and the like
+/// are percent-encoded, `/` kept). `~` is the home directory.
+fn file_url(text: &str) -> Option<String> {
+    let path = if text.starts_with('/') {
+        text.to_owned()
+    } else if let Some(rest) = text.strip_prefix("~/") {
+        format!("{}/{rest}", std::env::var("HOME").ok().filter(|h| h.starts_with('/'))?.trim_end_matches('/'))
+    } else {
+        return None;
+    };
+    let mut out = String::from("file://");
+    for b in path.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(out)
 }
 
 /// The host part (`host` or `[v6]`) and port of the authority in `text`, without path/query/hash.
@@ -134,6 +157,16 @@ mod tests {
         assert_eq!(r("example.com:abc"), "https://duckduckgo.com/?q=example.com%3Aabc");
         assert_eq!(r("c++ & rust"), "https://duckduckgo.com/?q=c%2B%2B+%26+rust");
         assert_eq!(r("café"), "https://duckduckgo.com/?q=caf%C3%A9");
+    }
+
+    #[test]
+    fn local_paths_open_as_files() {
+        assert_eq!(r("/tmp/a.html"), "file:///tmp/a.html");
+        assert_eq!(r("/tmp/my file#1.html"), "file:///tmp/my%20file%231.html");
+        assert_eq!(r("file:/tmp/a.html"), "file:/tmp/a.html");
+        if let Ok(h) = std::env::var("HOME") {
+            assert_eq!(r("~/a.html"), format!("file://{}/a.html", h.trim_end_matches('/')));
+        }
     }
 
     #[test]
