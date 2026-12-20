@@ -1,0 +1,6 @@
+# Keep builds from taking over the machine: cargo defaults to one job per logical CPU, and each
+# rustc job (plus its codegen threads) can use a gigabyte or more. Override per run with
+# `cargo build -j N` or CARGO_BUILD_JOBS=N. This does not change RUSTFLAGS, so cef-dll-sys does
+# not re-verify its CEF archive.
+[build]
+jobs = 6
