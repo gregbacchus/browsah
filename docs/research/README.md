@@ -72,3 +72,4 @@ Next steps are in [../roadmap.md](../roadmap.md).
 - [2026-11-24-own-tab-strip.md](2026-11-24-own-tab-strip.md): why `tab_min_width` could not go below 118 px, and the tab strip that replaces `adw::TabBar`
 - [2026-11-24-pinch-zoom.md](2026-11-24-pinch-zoom.md): pinch to zoom: touch forwarded to Chromium, touchpad pinch offered to the page as Ctrl+wheel first, stuck-button fix
 - [2026-11-25-spa-history.md](2026-11-25-spa-history.md): single-page apps (Maps) flooded history: CEF reports a load per pushState/replaceState; a visit now needs a document load
+- [2026-12-20-fedcm-crash.md](2026-12-20-fedcm-crash.md): CEF 158 crashed (null deref in FedCM's account chooser) on a page offering "Sign in with Google" with a Google account signed in; FedCM is now always disabled

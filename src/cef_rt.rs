@@ -254,13 +254,19 @@ pub fn with_default_flags(mut flags: Vec<String>, scale_fix: bool) -> Vec<String
         flags.insert(0, "--ozone-platform=wayland".into());
     }
     let wayland = flags.iter().rev().find_map(|f| f.strip_prefix("--ozone-platform=")).is_some_and(|p| p == "wayland");
+    // FedCM (the browser's "Sign in with Google" account chooser) always off: a windowless browser has no view for its dialog and
+    // CEF 158 crashes in `IdentityDialogController::TrySetAccountView` (null view) on a page that offers it while a Google account is
+    // signed in. Sites fall back to their own sign-in. docs/research/2026-12-20-fedcm-crash.md.
+    let mut off = vec!["FedCm"];
     if wayland && scale_fix {
-        const OFF: &str = "WaylandFractionalScaleV1";
+        off.push("WaylandFractionalScaleV1");
+    }
+    for feature in off {
         match flags.iter().rposition(|f| f.starts_with("--disable-features=")) {
             // Chromium keeps only the last `--disable-features`: add ours to it.
-            Some(i) if !flags[i].split(['=', ',']).any(|x| x == OFF) => flags[i].push_str(&format!(",{OFF}")),
+            Some(i) if !flags[i].split(['=', ',']).any(|x| x == feature) => flags[i].push_str(&format!(",{feature}")),
             Some(_) => {}
-            None => flags.push(format!("--disable-features={OFF}")),
+            None => flags.push(format!("--disable-features={feature}")),
         }
     }
     flags
@@ -292,27 +298,34 @@ mod tests {
     #[test]
     fn wayland_and_the_scale_fix_are_added_by_default() {
         let f = with_default_flags(Vec::new(), true);
-        assert_eq!(f, v(&["--ozone-platform=wayland", "--disable-features=WaylandFractionalScaleV1"]));
+        assert_eq!(f, v(&["--ozone-platform=wayland", "--disable-features=FedCm,WaylandFractionalScaleV1"]));
     }
 
     #[test]
     fn the_users_own_disable_features_is_extended_not_duplicated() {
         let f = with_default_flags(v(&["--disable-features=Foo,Bar"]), true);
         assert_eq!(f.iter().filter(|x| x.starts_with("--disable-features=")).count(), 1);
-        assert!(f.contains(&"--disable-features=Foo,Bar,WaylandFractionalScaleV1".to_string()));
+        assert!(f.contains(&"--disable-features=Foo,Bar,FedCm,WaylandFractionalScaleV1".to_string()));
         let again = with_default_flags(v(&["--disable-features=WaylandFractionalScaleV1"]), true);
         assert_eq!(again.iter().filter(|x| x.contains("WaylandFractionalScaleV1")).count(), 1);
     }
 
     #[test]
     fn the_scale_fix_can_be_switched_off() {
-        assert_eq!(with_default_flags(Vec::new(), false), v(&["--ozone-platform=wayland"]));
+        assert_eq!(with_default_flags(Vec::new(), false), v(&["--ozone-platform=wayland", "--disable-features=FedCm"]));
+    }
+
+    #[test]
+    fn fedcm_is_off_once_even_if_the_user_disabled_it() {
+        let f = with_default_flags(v(&["--disable-features=FedCm"]), true);
+        assert_eq!(f.iter().filter(|x| x.starts_with("--disable-features=")).count(), 1);
+        assert_eq!(f.iter().filter(|x| x.contains("FedCm")).count(), 1);
     }
 
     #[test]
     fn another_platform_is_left_alone() {
         let f = with_default_flags(v(&["--ozone-platform=x11"]), true);
-        assert_eq!(f, v(&["--ozone-platform=x11"]));
+        assert_eq!(f, v(&["--ozone-platform=x11", "--disable-features=FedCm"]));
     }
 }
 
