@@ -14,9 +14,11 @@ if [[ -n "$system_prefix" ]]; then
 else
   base="$(realpath -m "$data_home/browsah/codec-runtime")"
 fi
-archive_name='cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.zip'
-digest='027473508ec25227972a8bc9182b15723f98cfa2e301746f8e2224c6a58517d5'
-url='https://github.com/tobagin/karere/releases/download/cef-156.0.26-proprietary-codecs-2/cef_binary_156.0.26%2Bg8ea0c73%2Bchromium-156.0.8078.88_linux64_minimal.zip'
+# CEF 158.0.6 built with proprietary_codecs=true ffmpeg_branding=Chrome by monorepo-labs/dray-cef (args.gn published beside the archive).
+# Its libcef still serves API 15600, which is what this browsah is built for, with the same fingerprint (docs/research/codec-options.md).
+archive_name='cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2'
+digest='9ff3e1efb020fab2c9ad2e23dc1f8b3e09b2a8ec58070d770dc0dfbc480092cd'
+url='https://github.com/monorepo-labs/dray-cef/releases/download/158.0.6%2Bg23f1736%2Bchromium-158.0.8127.89/cef_binary_158.0.6%2Bg23f1736%2Bchromium-158.0.8127.89_linux64_minimal.tar.bz2'
 
 fail() { echo "codecs: $*" >&2; exit 1; }
 hash_api() {
@@ -63,7 +65,7 @@ fi
 case "$action" in
   install)
     [[ "$(uname -m)" == x86_64 ]] || fail 'this tested runtime currently supports x86_64 only'
-    for tool in python3 sha256sum unzip; do command -v "$tool" >/dev/null || fail "install $tool first"; done
+    for tool in python3 sha256sum tar bzip2; do command -v "$tool" >/dev/null || fail "install $tool first"; done
     mkdir -p "$base"
     stage="$(mktemp -d "$base/.install.XXXXXXXX")"
     trap 'rm -rf "$stage"' EXIT
@@ -71,14 +73,15 @@ case "$action" in
       cp -- "$2" "$stage/$archive_name"
     elif [[ $# -eq 0 ]]; then
       command -v curl >/dev/null || fail 'install curl first'
-      echo 'Downloading the codec-enabled CEF runtime (about 190 MB)...'
+      echo 'Downloading the codec-enabled CEF runtime (about 170 MB)...'
       curl -fL --retry 2 -o "$stage/$archive_name" "$url"
     else
       fail 'usage: browsah codecs install [--archive FILE]'
     fi
     printf '%s  %s\n' "$digest" "$stage/$archive_name" | sha256sum -c -
-    unzip -q "$stage/$archive_name" -d "$stage/unpacked"
-    unpacked="$stage/unpacked/${archive_name%.zip}"
+    mkdir "$stage/unpacked"
+    tar -xjf "$stage/$archive_name" -C "$stage/unpacked"
+    unpacked="$stage/unpacked/${archive_name%.tar.bz2}"
     [[ -d "$unpacked/Release" && -d "$unpacked/Resources" ]] || fail 'archive has an unexpected layout'
     mkdir "$stage/runtime"
     cp -a --no-preserve=ownership "$unpacked/Release/." "$stage/runtime/"
@@ -93,7 +96,7 @@ case "$action" in
     fi
     # Stage a new generation before changing the active link; do not delete an old runtime
     # that may still be used by a running profile.
-    generation="$(mktemp -d "$base/cef-156.0.26.XXXXXXXX")"
+    generation="$(mktemp -d "$base/cef-158.0.6.XXXXXXXX")"
     rmdir "$generation"
     mv "$stage/runtime" "$generation"
     ln -s "${generation##*/}" "$stage/current"

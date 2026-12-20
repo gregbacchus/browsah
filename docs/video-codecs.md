@@ -2,7 +2,7 @@
 
 The bundled CEF does not support H.264 video or AAC audio. On Linux x86-64, you can install an
 optional third-party runtime for personal use; the normal `browsah` command keeps using the
-codec-enabled runtime after installation. The installer downloads Karere CEF 156.0.26 (Chromium 156.0.8078.88), checks
+codec-enabled runtime after installation. The installer downloads the dray-cef build of CEF 158.0.6 (Chromium 158.0.8127.89), checks
 the archive's SHA-256 and the versioned CEF API hash, and keeps its files together in your data
 directory. This build includes both H.264 and AAC. Its patches and distribution terms are discussed
 in [the licensing research](research/cef-codec-licenses.md).
@@ -44,8 +44,8 @@ Those checks are not proof that a new browsah build works with this runtime; ver
 other features after updating. The third-party runtime
 does not update automatically, and the publisher's update schedule is not guaranteed.
 
-The install command needs `bash`, `curl`, `unzip`, `sha256sum` and `python3`. If you have already
-downloaded the exact archive, `browsah codecs install --archive /path/to/archive.zip` verifies and
+The install command needs `bash`, `curl`, `tar`, `bzip2`, `sha256sum` and `python3`. If you have already
+downloaded the exact archive, `browsah codecs install --archive /path/to/archive.tar.bz2` verifies and
 uses that file instead. The runtime and old installed generations are under
 `${XDG_DATA_HOME:-~/.local/share}/browsah/codec-runtime`; old generations are retained so an open
 browser is not disturbed during a reinstall, and `uninstall` removes them once codec-enabled windows

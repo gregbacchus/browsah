@@ -194,3 +194,27 @@ assessment; enabling codecs is distinct from Widevine DRM and hardware accelerat
 To reproduce the prior capability probe, use the commands in the original measurement. After
 building against custom CEF, repeat it and test actual H.264/AAC files, an MSE stream, and a
 relevant meeting service: capability reporting alone does not establish playback or WebRTC.
+
+### dray-cef 158.0.6 (researched and tested 2026-12-20)
+
+[monorepo-labs/dray-cef](https://github.com/monorepo-labs/dray-cef) publishes CEF 158.0.6 (Chromium
+158.0.8127.89) for linux64 and linuxarm64 as `.tar.bz2` with a `.sha256` and the `args.gn`
+(`proprietary_codecs=true`, `ffmpeg_branding="Chrome"`, `enable_widevine=true`). Repository licence:
+GitHub reports NOASSERTION (not stated); it is a month-old repository with one release, forked from
+KodeinKoders/BoCEFwPC. Not checked: its patches, and whether it carries any. Trust is the same kind as Karere's: an unaudited third-party binary.
+Measured on this machine (x86_64, GNOME Wayland): the downloaded archive's SHA-256 matched
+`9ff3e1efb020fab2c9ad2e23dc1f8b3e09b2a8ec58070d770dc0dfbc480092cd`; its `libcef.so` returns the
+fingerprint `6dc09eb2834fe5b61d7d8c42bbb8d8c27a2bb1b6` for API 15600, identical to browsah's
+`EXPECTED_API_HASH` (156.0.28), and `8897ebe542a667ae7611766e9f5be0d6d3d4d471` for API 15800.
+Each process may ask for only one API version (a second call logs "cannot be configured multiple times").
+`src/codecs.sh` now installs this archive (tar/bzip2 instead of unzip); `codecs install --archive` and
+`codecs status` against it passed, and `scripts/test unit codecs` passed (2 tests).
+Playback, with the browsah release binary built against `cef` 156.5.0 and the runtime first on
+`LD_LIBRARY_PATH`, a fresh temporary profile, `BROWSAH_SELFTEST_ONLY=basic` (28/28):
+`bench/pages/codecs.html` reported H.264, AAC, MP3, VP8, VP9, AV1, Opus `probably`, MSE H.264 `true`.
+A 2.3 s H.264/AAC MP4 made with `gst-launch-1.0` (`videotestsrc ! x264enc`, `audiotestsrc ! avenc_aac`,
+`mp4mux`), served over local HTTP, played to its end at 320x240, drew 1250 non-black canvas pixels and
+decoded to a 1-channel 2.35 s audio buffer through Web Audio. The same file with the bundled CEF 156.0.28
+fails (`MediaError 4`, "no supported source"). Not tested: audible output, real sites, DRM/Widevine,
+WebRTC calls, ARM, `hidpi`/GPU sections, or browsah rebuilt against the `cef` 158 crate (that would
+need the API 15800 fingerprint; the 158 official build was not downloaded to compare).
