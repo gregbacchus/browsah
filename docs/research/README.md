@@ -73,3 +73,4 @@ Next steps are in [../roadmap.md](../roadmap.md).
 - [2026-11-24-pinch-zoom.md](2026-11-24-pinch-zoom.md): pinch to zoom: touch forwarded to Chromium, touchpad pinch offered to the page as Ctrl+wheel first, stuck-button fix
 - [2026-11-25-spa-history.md](2026-11-25-spa-history.md): single-page apps (Maps) flooded history: CEF reports a load per pushState/replaceState; a visit now needs a document load
 - [2026-12-20-fedcm-crash.md](2026-12-20-fedcm-crash.md): CEF 158 crashed (null deref in FedCM's account chooser) on a page offering "Sign in with Google" with a Google account signed in; FedCM is now always disabled
+- [2026-12-21-close-tab-stall.md](2026-12-21-close-tab-stall.md): a 13 s freeze on closing a tab: the GTK thread in disk wait (ext4 journal), not the database; the stall watcher now times and samples a stall, `scripts/io-watch.py` finds who else uses the disk
