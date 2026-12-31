@@ -39,6 +39,8 @@ pub struct Item {
     spinner: gtk::Spinner,
     title: gtk::Label,
     indicator: gtk::Button,
+    /// The indicator's only child, kept for the tab's life: GTK can hold it as the pointer target, so it is never replaced.
+    indicator_image: gtk::Image,
     close: gtk::Button,
     closable: Cell<bool>,
     narrow: Cell<bool>,
@@ -423,6 +425,8 @@ impl TabStrip {
         let spinner = gtk::Spinner::new();
         let title = gtk::Label::builder().hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).xalign(0.5).css_classes(["tab-title"]).build();
         let indicator = gtk::Button::builder().valign(gtk::Align::Center).css_classes(["flat", "tab-indicator"]).focusable(false).focus_on_click(false).build();
+        let indicator_image = gtk::Image::builder().pixel_size(14).build();
+        indicator.set_child(Some(&indicator_image));
         let close = gtk::Button::builder().valign(gtk::Align::Center).halign(gtk::Align::End).child(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(16).build()).css_classes(["flat", "tab-close-button"]).focusable(false).focus_on_click(false).tooltip_text("Close tab").build();
         widget.append(&icon);
         widget.append(&spinner);
@@ -436,6 +440,7 @@ impl TabStrip {
             spinner,
             title,
             indicator,
+            indicator_image,
             close,
             closable: Cell::new(!self.imp().not_closable.borrow().contains(page)),
             narrow: Cell::new(false),
@@ -562,8 +567,7 @@ impl TabStrip {
         let indicator = page.indicator_icon();
         it.indicator.set_visible(indicator.is_some() && !pinned && (!narrow || selected));
         if let Some(i) = &indicator {
-            it.indicator.set_icon_name("");
-            it.indicator.set_child(Some(&gtk::Image::builder().gicon(i).pixel_size(14).build()));
+            it.indicator_image.set_from_gicon(i);
         }
         it.indicator.set_sensitive(page.is_indicator_activatable());
         it.indicator.set_tooltip_text(Some(page.indicator_tooltip().as_str()).filter(|t| !t.is_empty()));

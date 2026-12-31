@@ -4492,6 +4492,19 @@ async fn run_tabstrip(shell: &Rc<Shell>, r: &mut Report) {
         shot(&shell.window, "tabstrip-close-hover");
         b.unset_state_flags(gtk::StateFlags::PRELIGHT);
     }
+    // The indicator's image must survive refreshes: GTK can hold it as the pointer target, and replacing it there segfaults.
+    let marked = tabs[1].page.clone();
+    marked.set_indicator_icon(Some(&gtk::gio::ThemedIcon::new("media-playback-start-symbolic")));
+    glib::timeout_future(Duration::from_millis(300)).await;
+    let image = || bar.tab_widget(&marked).and_then(|w| super::pinned_tabs::child_with_class(&w, "tab-indicator")).and_then(|b| b.downcast::<gtk::Button>().ok()).and_then(|b| b.child());
+    let first = image();
+    bar.probe_hover(true);
+    bar.probe_hover(false);
+    marked.set_indicator_icon(Some(&gtk::gio::ThemedIcon::new("media-playback-pause-symbolic")));
+    glib::timeout_future(Duration::from_millis(300)).await;
+    let same = first.is_some() && first == image() && first.as_ref().is_some_and(|i| i.parent().is_some());
+    r.check("a tab's indicator image is kept across hover and icon changes", same, || format!("before {first:?}, after {:?}", image()));
+    marked.set_indicator_icon(None::<&gtk::gio::Icon>);
     // Closing through the tab's own button.
     let victim = tabs[5].clone();
     let button = widget(&victim).and_then(|w| super::pinned_tabs::child_with_class(&w, "tab-close-button")).and_then(|b| b.downcast::<gtk::Button>().ok());
