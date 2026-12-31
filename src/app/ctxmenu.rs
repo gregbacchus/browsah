@@ -252,7 +252,11 @@ impl Shell {
             Action::Open { url, how } => match how {
                 How::Tab { select } => {
                     if self.allow_new_tabs {
-                        self.open_tab(&url, select);
+                        let source = self.current();
+                        let new = self.open_tab(&url, select);
+                        if let Some(source) = source {
+                            self.place_after_opener(&new, &source);
+                        }
                     } else if self.popup_policy == crate::workspace::PopupPolicy::Modal {
                         self.open_modal(&url);
                     } else if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {

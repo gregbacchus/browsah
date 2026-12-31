@@ -107,6 +107,8 @@ pub struct Tab {
     owner: RefCell<Weak<Shell>>,
     /// Stable id; names the tab's screenshot and its row in the database.
     pub uid: u64,
+    /// The `uid` of the tab whose link opened this one, while that still decides where its next links go (0: none).
+    opener: Cell<u64>,
     /// The tab's group (0: none).
     pub group: std::cell::Cell<u32>,
     /// The page's icon, and the site it belongs to.
@@ -465,7 +467,10 @@ impl Shell {
             return;
         }
         if let Some(store) = store() {
-            let _ = store.record_closed(self.workspace_id(), &url, &title, now_secs(), reason, group);
+            // A group's tabs share the one place the group has in the bar.
+            let shown = if tab.parked.get() { self.front_of(tab.group.get()) } else { Some(tab.clone()) };
+            let position = shown.map(|t| self.tab_view.page_position(&t.page));
+            let _ = store.record_closed(self.workspace_id(), &url, &title, now_secs(), reason, group, position, tab.group.get());
         }
     }
 
@@ -475,9 +480,60 @@ impl Shell {
             return; // a workspace's tabs are remembered as they are
         }
         let group = now_micros();
-        for tab in self.tabs.borrow().iter() {
-            self.record_closed(tab, "window", Some(group));
+        for tab in self.tabs_in_bar_order() {
+            self.record_closed(&tab, "window", Some(group));
         }
+    }
+
+    /// The tabs as the bar shows them, a group's hidden tabs after the one that is showing.
+    fn tabs_in_bar_order(&self) -> Vec<Rc<Tab>> {
+        let mut out = Vec::new();
+        for i in 0..self.tab_view.n_pages() {
+            let Some(tab) = self.tab_for_page(&self.tab_view.nth_page(i)) else { continue };
+            let group = tab.group.get();
+            out.push(tab);
+            if group != 0 {
+                out.extend(self.parked.borrow().iter().filter(|(_, t)| t.group.get() == group).map(|(_, t)| t.clone()));
+            }
+        }
+        out
+    }
+
+    /// Return a reopened tab to where it was closed: into its tab group if that is still there, else to its place in the bar.
+    fn put_back(self: &Rc<Self>, tab: &Rc<Tab>, position: Option<i32>, group: u32) {
+        if group != 0 && self.group(group).is_some() {
+            self.assign_group(tab, group);
+        } else if let Some(at) = position {
+            self.move_tab(tab, at);
+        }
+    }
+
+    /// Move a tab to `at` in the bar, but never among the pinned tabs or past the end.
+    fn move_tab(&self, tab: &Rc<Tab>, at: i32) {
+        let at = at.max(self.pinned_prefix_len()).min(self.tab_view.n_pages() - 1);
+        if at != self.tab_view.page_position(&tab.page) {
+            self.tab_view.reorder_page(&tab.page, at);
+        }
+    }
+
+    /// Move the tab a link opened from `source` to just right of it. Tabs opened in the background one after another stay in
+    /// the order they were opened, until the person comes back to `source` (`on_selected`).
+    fn place_after_opener(&self, new: &Rc<Tab>, source: &Rc<Tab>) {
+        if new.parked.get() || source.parked.get() {
+            return; // a hidden tab of a group has no place in the bar
+        }
+        new.opener.set(source.uid);
+        let mut at = self.tab_view.page_position(&source.page) + 1;
+        if self.tab_view.selected_page().as_ref() != Some(&new.page) {
+            while at < self.tab_view.n_pages() {
+                let page = self.tab_view.nth_page(at);
+                if page == new.page || self.tab_for_page(&page).is_none_or(|t| t.opener.get() != source.uid) {
+                    break;
+                }
+                at += 1;
+            }
+        }
+        self.move_tab(new, at);
     }
 
     /// Reopen the last closed tab (of this workspace; in an ephemeral window, the last closed window).
@@ -486,7 +542,8 @@ impl Shell {
         match self.workspace_id() {
             Some(ws) => match store.closed_tabs(crate::store::Scope::Workspace(ws), 1).first().and_then(|t| store.take_closed(t.id)) {
                 Some(t) => {
-                    self.open_tab(&t.url, true);
+                    let tab = self.open_tab(&t.url, true);
+                    self.put_back(&tab, t.position, t.tab_group);
                 }
                 None => self.toast("No closed tab to reopen"),
             },
@@ -1412,7 +1469,7 @@ impl Shell {
         holder.append(&sad);
         let page = self.tab_view.append(&holder);
         page.set_title("New tab");
-        let tab = Rc::new(Tab { view: RefCell::new(view), holder, sad, state, page: page.clone(), full_pin: Cell::new(false), pin_color: RefCell::new(None), first_url: RefCell::new(String::new()), hist_back: RefCell::new(Vec::new()), hist_fwd: RefCell::new(Vec::new()), skip_nav_until: Cell::new(None), owner: RefCell::new(Rc::downgrade(self)), uid, group: std::cell::Cell::new(0), favicon: RefCell::new(None), favicon_origin: RefCell::new(String::new()), parked: std::cell::Cell::new(false), last_recorded: RefCell::new(String::new()), new_document: Cell::new(false), usage: RefCell::new(crate::sweep::Usage::starting(now_secs())), created: std::cell::Cell::new(now_secs()), dirty: std::cell::Cell::new(false), playing: std::cell::Cell::new(false), input_seen: std::cell::Cell::new(0), split: RefCell::new(None), focus: Cell::new(split::Side::Left) });
+        let tab = Rc::new(Tab { view: RefCell::new(view), holder, sad, state, page: page.clone(), full_pin: Cell::new(false), pin_color: RefCell::new(None), first_url: RefCell::new(String::new()), hist_back: RefCell::new(Vec::new()), hist_fwd: RefCell::new(Vec::new()), skip_nav_until: Cell::new(None), owner: RefCell::new(Rc::downgrade(self)), uid, opener: Cell::new(0), group: std::cell::Cell::new(0), favicon: RefCell::new(None), favicon_origin: RefCell::new(String::new()), parked: std::cell::Cell::new(false), last_recorded: RefCell::new(String::new()), new_document: Cell::new(false), usage: RefCell::new(crate::sweep::Usage::starting(now_secs())), created: std::cell::Cell::new(now_secs()), dirty: std::cell::Cell::new(false), playing: std::cell::Cell::new(false), input_seen: std::cell::Cell::new(0), split: RefCell::new(None), focus: Cell::new(split::Side::Left) });
         let _ = cell.set(Rc::downgrade(&tab));
         self.tabs.borrow_mut().push(tab.clone());
         if select {
@@ -1480,6 +1537,10 @@ impl Shell {
             }
         }
         if let Some(t) = current {
+            // Back on a tab: the next link it opens goes right beside it again.
+            for child in self.tabs.borrow().iter().filter(|c| c.opener.get() == t.uid) {
+                child.opener.set(0);
+            }
             *self.last_selected.borrow_mut() = Rc::downgrade(&t);
             if !self.restoring.get() {
                 t.usage.borrow_mut().record(now_secs(), 1.0); // being shown is use
@@ -1684,6 +1745,8 @@ impl Shell {
                     let new = self.adopt_tab(spec);
                     if opener_group != 0 {
                         self.assign_group(&new, opener_group); // a link opened from a grouped tab joins its group
+                    } else {
+                        self.place_after_opener(&new, tab);
                     }
                 } else if let Some(factory) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
                     // Tabs cannot be opened here: the popup goes to a window of its own, still attached to its opener.
@@ -1774,6 +1837,8 @@ impl Shell {
                     let new = self.open_tab(&url, select);
                     if opener_group != 0 {
                         self.assign_group(&new, opener_group);
+                    } else {
+                        self.place_after_opener(&new, tab);
                     }
                 } else if self.popup_policy == crate::workspace::PopupPolicy::Modal {
                     self.open_modal(&url);
@@ -1783,7 +1848,8 @@ impl Shell {
             }
             ViewEvent::OutOfScope(url) => {
                 if self.allow_new_tabs && !self.workspace.as_ref().is_some_and(|w| w.is_app()) {
-                    self.open_tab(&url, true);
+                    let new = self.open_tab(&url, true);
+                    self.place_after_opener(&new, tab);
                 } else if let Some(factory) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
                     factory(&url);
                 }
@@ -1934,14 +2000,31 @@ fn build(app: &adw::Application, opts: &Options, cfg: &Config, start_url: &str, 
     select_all.connect_pressed({
         let entry = entry.clone();
         move |gesture, n_press, _, _| {
-            if n_press == 1 && !entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) {
-                entry.grab_focus();
-                entry.select_region(0, -1);
-                gesture.set_state(gtk::EventSequenceState::Claimed); // the entry's own click would put the caret there
+            if !entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) {
+                if n_press == 1 {
+                    entry.grab_focus();
+                    entry.select_region(0, -1);
+                    gesture.set_state(gtk::EventSequenceState::Claimed); // the entry's own click would put the caret there
+                }
+                return;
+            }
+            // A press on selected text makes GTK drag that text, and dropping it back into the field puts a second copy of it in
+            // the address. Drop the selection before the field sees the press, so that dragging selects anew. Shift+click still
+            // extends the selection, and a touch keeps it (a tap there opens the copy and paste bubble, and never drags).
+            let extending = gesture.current_event_state().contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            let touch = gesture.current_event_device().is_some_and(|d| d.source() == gtk::gdk::InputSource::Touchscreen);
+            if entry.selection_bounds().is_some() && !extending && !touch {
+                let at = entry.position();
+                entry.select_region(at, at);
             }
         }
     });
     entry.add_controller(select_all);
+    // GTK's own right-click menu of a text field has no Undo or Redo.
+    let undo_menu = gio::Menu::new();
+    undo_menu.append(Some("Undo"), Some("text.undo"));
+    undo_menu.append(Some("Redo"), Some("text.redo"));
+    entry.set_extra_menu(Some(&undo_menu));
     let clamp = adw::Clamp::builder().maximum_size(900).tightening_threshold(600).child(&entry).build();
 
     let header = adw::HeaderBar::new();
