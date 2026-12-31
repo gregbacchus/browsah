@@ -209,9 +209,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "156.5.0+156.0.28"
+version = "158.1.1+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9a6183969865454243d78ef9d316efddb07f7627d0c89381bf48cf73f741b72"
+checksum = "cda3f0e9aeb51f330a523b065cb3d5cf393e71a8552b3699f4f617c19de3a9b1"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -229,9 +229,9 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "156.5.0+156.0.28"
+version = "158.1.1+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd128040b848a5e22cfc528cfcb6d74af251e45620b1ac9770eeba64a8c3ec60"
+checksum = "0d2ef22ff483efebbb5eba85d75c56a5854d0ee75e58a68a37af94afc6a05f33"
 dependencies = [
  "anyhow",
  "cc",
@@ -1164,9 +1164,9 @@ checksum = "32f454fd6831a29c0e827ed075bca2a15be201bd57f4168f0fd1041124eab17e"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
