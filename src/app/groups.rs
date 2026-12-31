@@ -275,7 +275,13 @@ impl Shell {
     /// Forget groups that have no tab left.
     pub(super) fn prune_groups(&self) {
         let used: HashSet<u32> = self.tabs.borrow().iter().map(|t| t.group.get()).collect();
+        let gone: Vec<u32> = self.groups.borrow().iter().map(|g| g.id).filter(|id| !used.contains(id)).collect();
         self.groups.borrow_mut().retain(|g| used.contains(&g.id));
+        if let (Some(ws), Some(store)) = (self.workspace_id(), super::store()) {
+            for id in gone {
+                let _ = store.forget_tab_group(ws, id);
+            }
+        }
     }
 
     pub fn rename_group(&self, id: u32, name: &str) {

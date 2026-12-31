@@ -16,7 +16,8 @@ Choose a page to jump to it, or choose **More history…** to open the history w
 The history window opens with `Ctrl+H`: search (the trash button at its left deletes the visits the search finds, in the workspace or workspaces shown, after asking; it is off while the search is empty), show the history of this workspace or of all of them,
 open a page (`Enter` here, or in a new tab with `Ctrl`+`Enter`), and a *Recently closed* list for reopening tabs
 and ephemeral windows. `Ctrl+Shift+T` reopens the last closed tab of the workspace (in an ephemeral
-window: the last closed window).
+window: the last closed window). A reopened tab goes back to where it was in the tab bar, or into its tab group
+if that group is still there.
 
 Never recorded: sign-in windows opened for another application (they carry one-time codes), addresses
 matching `history.exclude`, anything while `history.enabled` is `false`, and addresses that are not

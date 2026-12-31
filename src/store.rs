@@ -8,7 +8,7 @@ use rusqlite::{params, Connection};
 use std::path::Path;
 
 /// Bump when the tables change and add a migration to `migrate`.
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// A tab as remembered between runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +82,10 @@ pub struct ClosedTab {
     pub reason: String,
     /// Tabs closed together with an ephemeral window share a group.
     pub group: Option<i64>,
+    /// Where it was in the tab bar (0 is the first); none for tabs closed before this was kept.
+    pub position: Option<i32>,
+    /// The tab group it was in (0: none).
+    pub tab_group: u32,
 }
 
 /// Which workspaces' history to look at.
@@ -248,6 +252,12 @@ impl Store {
         }
         if version < 12 {
             self.conn.execute_batch("ALTER TABLE tabs ADD COLUMN nav_history TEXT NOT NULL DEFAULT '';")?;
+        }
+        if version < 13 {
+            self.conn.execute_batch(
+                "ALTER TABLE closed_tabs ADD COLUMN position INTEGER;
+                 ALTER TABLE closed_tabs ADD COLUMN tab_group INTEGER NOT NULL DEFAULT 0;",
+            )?;
         }
         self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)
     }
@@ -518,17 +528,24 @@ impl Store {
         Ok(n)
     }
 
-    pub fn record_closed(&self, workspace: Option<&str>, url: &str, title: &str, at: i64, reason: &str, group: Option<i64>) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT INTO closed_tabs (workspace, url, title, at, reason, grp) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![workspace, url, title, at, reason, group])?;
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_closed(&self, workspace: Option<&str>, url: &str, title: &str, at: i64, reason: &str, group: Option<i64>, position: Option<i32>, tab_group: u32) -> rusqlite::Result<()> {
+        self.conn.execute("INSERT INTO closed_tabs (workspace, url, title, at, reason, grp, position, tab_group) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![workspace, url, title, at, reason, group, position, tab_group])?;
+        Ok(())
+    }
+
+    /// A tab group is gone: its closed tabs no longer belong to it (its id can be given to a new group).
+    pub fn forget_tab_group(&self, workspace: &str, tab_group: u32) -> rusqlite::Result<()> {
+        self.conn.execute("UPDATE closed_tabs SET tab_group = 0 WHERE workspace = ?1 AND tab_group = ?2", params![workspace, tab_group])?;
         Ok(())
     }
 
     /// Closed tabs, newest first.
     pub fn closed_tabs(&self, scope: Scope, limit: usize) -> Vec<ClosedTab> {
         let (clause, param) = scope.clause(1);
-        let sql = format!("SELECT id, workspace, url, title, at, reason, grp FROM closed_tabs WHERE {clause} ORDER BY at DESC, id DESC LIMIT {limit}");
+        let sql = format!("SELECT id, workspace, url, title, at, reason, grp, position, tab_group FROM closed_tabs WHERE {clause} ORDER BY at DESC, id DESC LIMIT {limit}");
         let Ok(mut stmt) = self.conn.prepare(&sql) else { return Vec::new() };
-        let map = |r: &rusqlite::Row| Ok(ClosedTab { id: r.get(0)?, workspace: r.get(1)?, url: r.get(2)?, title: r.get(3)?, at: r.get(4)?, reason: r.get(5)?, group: r.get(6)? });
+        let map = |r: &rusqlite::Row| Ok(ClosedTab { id: r.get(0)?, workspace: r.get(1)?, url: r.get(2)?, title: r.get(3)?, at: r.get(4)?, reason: r.get(5)?, group: r.get(6)?, position: r.get(7)?, tab_group: r.get(8)? });
         let rows = match &param {
             Some(p) => stmt.query_map(params![p], map),
             None => stmt.query_map([], map),
@@ -762,7 +779,7 @@ mod tests {
         let s = Store::open_memory();
         for (i, at) in [10, 20, 30].iter().enumerate() {
             s.record_visit(Some("w"), &format!("https://x/{i}"), "", *at).unwrap();
-            s.record_closed(Some("w"), &format!("https://c/{i}"), "", *at, "user", None).unwrap();
+            s.record_closed(Some("w"), &format!("https://c/{i}"), "", *at, "user", None, None, 0).unwrap();
         }
         assert_eq!(s.clear_history(Some(25)).unwrap(), 2);
         assert_eq!(s.search_visits("", Scope::All, 10).len(), 1);
@@ -774,19 +791,26 @@ mod tests {
     #[test]
     fn closed_tabs_can_be_reopened_once_and_ephemeral_windows_come_back_whole() {
         let s = Store::open_memory();
-        s.record_closed(Some("w"), "https://one", "One", 10, "user", None).unwrap();
-        s.record_closed(Some("w"), "https://two", "Two", 20, "sweep:old", None).unwrap();
-        s.record_closed(Some("other"), "https://three", "Three", 30, "user", None).unwrap();
+        s.record_closed(Some("w"), "https://one", "One", 10, "user", None, None, 0).unwrap();
+        s.record_closed(Some("w"), "https://two", "Two", 20, "sweep:old", None, None, 0).unwrap();
+        s.record_closed(Some("other"), "https://three", "Three", 30, "user", None, None, 0).unwrap();
         let mine = s.closed_tabs(Scope::Workspace("w"), 10);
         assert_eq!(mine.iter().map(|t| t.reason.as_str()).collect::<Vec<_>>(), ["sweep:old", "user"], "the reason is kept");
         let taken = s.take_closed(mine[0].id).unwrap();
         assert_eq!(taken.url, "https://two");
         assert!(s.take_closed(mine[0].id).is_none(), "a closed tab is reopened once");
         assert_eq!(s.closed_tabs(Scope::Workspace("w"), 10).len(), 1);
+        // Where a tab was, and its tab group, come back with it; a group that is gone is forgotten.
+        s.record_closed(Some("w"), "https://four", "Four", 35, "user", None, Some(2), 7).unwrap();
+        let four = s.closed_tabs(Scope::Workspace("w"), 1).remove(0);
+        assert_eq!((four.position, four.tab_group), (Some(2), 7));
+        s.forget_tab_group("w", 7).unwrap();
+        let four = s.take_closed(four.id).unwrap();
+        assert_eq!((four.position, four.tab_group), (Some(2), 0));
         // An ephemeral window's tabs share a group and return together, in order.
-        s.record_closed(None, "https://e1", "E1", 40, "window", Some(7)).unwrap();
-        s.record_closed(None, "https://e2", "E2", 40, "window", Some(7)).unwrap();
-        s.record_closed(None, "https://old", "Old", 5, "window", Some(3)).unwrap();
+        s.record_closed(None, "https://e1", "E1", 40, "window", Some(7), None, 0).unwrap();
+        s.record_closed(None, "https://e2", "E2", 40, "window", Some(7), None, 0).unwrap();
+        s.record_closed(None, "https://old", "Old", 5, "window", Some(3), None, 0).unwrap();
         let w = s.take_last_closed_window();
         assert_eq!(w.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://e1", "https://e2"]);
         assert_eq!(s.take_last_closed_window().len(), 1, "then the older window");

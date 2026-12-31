@@ -80,7 +80,7 @@ page's script popup becomes a tab, a modal or nothing (`tabs.popups`). See
 Task manager: `Shift+Esc` (or the main menu) shows what each tab and each browser process costs: the page's main-thread CPU, script memory and element count per tab, CPU and memory per process, sorted by either. A tab can be put to sleep or closed from its row. Nothing is measured while it is closed (docs/research/2026-11-21-task-manager.md).
 
 History: each profile remembers the pages visited (with the workspace) and the tabs closed. `Ctrl+H` opens
-the history window, `Ctrl+Shift+T` reopens the last closed tab (in an ephemeral window: the last closed
+the history window, `Ctrl+Shift+T` reopens the last closed tab where it was (in an ephemeral window: the last closed
 window, so ephemeral windows are recoverable). `browsah history` lists and clears it from the command line.
 Press and hold **Back** or **Forward** to jump to a page in the current tab’s list or open **More history…**.
 See [docs/config/history.md](docs/config/history.md).

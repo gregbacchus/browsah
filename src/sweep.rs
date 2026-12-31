@@ -347,10 +347,12 @@ pub fn sweep_stored(profile: &Profile, ws: &Workspace, store: &Store, app_file: 
             crate::log_error!("sweep of closed workspace {:?}: cannot save the remaining tabs; nothing was swept", ws.id);
             return vec!["cannot save the workspace's tabs; nothing was swept".into()];
         }
-        for (rec, rule) in &result.swept {
+        for (n, (rec, rule)) in result.swept.iter().enumerate() {
+            // Its place as if the swept tabs had been closed one by one, so reopening them puts each back.
+            let position = records.iter().position(|r| r.uid == rec.uid).map(|i| i.saturating_sub(n) as i32);
             let web = rec.url.starts_with("http://") || rec.url.starts_with("https://");
             if web && history.enabled && !history.exclude.iter().any(|p| scope_matches(p, &rec.url)) {
-                let _ = store.record_closed(Some(&ws.id), &rec.url, &rec.title, now, &format!("sweep:{rule}"), None);
+                let _ = store.record_closed(Some(&ws.id), &rec.url, &rec.title, now, &format!("sweep:{rule}"), None, position, rec.group);
             }
             let _ = std::fs::remove_file(ws.dir.join("shots").join(format!("{}.png", rec.uid)));
         }
@@ -426,7 +428,7 @@ pub fn cli(args: &[String]) -> i32 {
 mod tests {
     #[test]
     fn only_recent_sweeps_are_listed_newest_first_and_capped() {
-        let t = |id, at, reason: &str| crate::store::ClosedTab { id, workspace: None, url: format!("https://x/{id}"), title: String::new(), at, reason: reason.into(), group: None };
+        let t = |id, at, reason: &str| crate::store::ClosedTab { id, workspace: None, url: format!("https://x/{id}"), title: String::new(), at, reason: reason.into(), group: None, position: None, tab_group: 0 };
         let all = vec![t(5, 990, "sweep:A"), t(4, 980, "user"), t(3, 900, "sweep:B"), t(2, 100, "sweep:C"), t(1, 99, "window")];
         let ids = |within, max| recently_swept(&all, 1000, within, max).iter().map(|c| c.id).collect::<Vec<_>>();
         assert_eq!(ids(500, 10), vec![5, 3], "swept ones only, and not the old one");

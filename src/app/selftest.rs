@@ -2216,6 +2216,33 @@ async fn run_history(shell: &Rc<Shell>, r: &mut Report) {
     let ok = wait_until(15_000, || hw.tab_count() == before + 1 && hw.current().is_some_and(|t| t.state.borrow().address.contains("extra=1"))).await;
     r.check("Ctrl+Shift+T reopens it, once", ok && store().closed_tabs(Scope::Workspace("hw"), 10).is_empty(), || format!("{} tabs (was {before})", hw.tab_count()));
 
+    // A reopened tab goes back where it was, and a link's tab opens beside the tab it came from.
+    let order = || (0..hw.tab_view.n_pages()).map(|i| hw.tabs().into_iter().find(|t| t.page == hw.tab_view.nth_page(i)).map(|t| t.uid).unwrap_or(0)).collect::<Vec<_>>();
+    let url = |q: &str| format!("http://localhost:{port}/b.html?{q}");
+    let left = hw.open_tab(&url("left=1"), true);
+    let middle = hw.open_tab(&url("middle=1"), true);
+    let _ = hw.open_tab(&url("right=1"), true);
+    let _ = wait_until(15_000, || middle.state.borrow().title == "Page B" && !middle.state.borrow().loading).await;
+    let at = hw.tab_view.page_position(&middle.page);
+    hw.tab_view.set_selected_page(&middle.page);
+    let n = hw.tab_count();
+    let _ = WidgetExt::activate_action(&hw.window, "win.close-tab", None);
+    let _ = wait_until(5_000, || hw.tab_count() == n - 1).await;
+    let _ = WidgetExt::activate_action(&hw.window, "win.reopen-tab", None);
+    let ok = wait_until(5_000, || hw.tab_count() == n).await;
+    let now_at = hw.current().map(|t| hw.tab_view.page_position(&t.page));
+    r.check("a reopened tab goes back to its place", ok && now_at == Some(at), || format!("{now_at:?}, was {at}"));
+    hw.tab_view.set_selected_page(&left.page);
+    let before = order();
+    let from = hw.tab_view.page_position(&left.page) as usize;
+    hw.handle(&left, super::view::ViewEvent::OpenTab { url: url("child=1"), select: false });
+    hw.handle(&left, super::view::ViewEvent::OpenTab { url: url("child=2"), select: false });
+    let after = order();
+    let kids: Vec<u64> = hw.tabs().iter().rev().take(2).rev().map(|t| t.uid).collect();
+    let mut want = before.clone();
+    want.splice(from + 1..from + 1, kids.iter().copied());
+    r.check("links opened in the background sit right of their tab, in the order opened", after == want, || format!("{after:?}, wanted {want:?}"));
+
     // Not recorded: history turned off for a workspace; a sign-in another application started.
     ActionGroupExt::activate_action(&app, "open-workspace", Some(&"hn".to_variant()));
     let ok = wait_until(15_000, || find("hn").is_some_and(|s| s.current().is_some_and(|t| t.state.borrow().title == "Scope test" && !t.state.borrow().loading))).await;
