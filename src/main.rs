@@ -174,6 +174,8 @@ fn main() {
         // Hand the request to the running process: a link (with the workspace as the hint), a
         // workspace to show, or just "show a window".
         let hint = opts.workspace.clone().unwrap_or_default();
+        // So that a link with a handler (`routing.scheme_handlers`) is sent on as its web address: GIO rewrites a `mailto:` on the way.
+        router::install(router::Router::load(&app_file, Some(&profile)));
         match (&opts.url, &opts.workspace) {
             // The launcher's "New Window" of a web app.
             (None, Some(id)) if opts.new_window && opts.app => gio::prelude::ActionGroupExt::activate_action(&app, "new-app-window", Some(&id.to_variant())),

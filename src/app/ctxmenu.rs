@@ -249,31 +249,34 @@ impl Shell {
                     glib::ControlFlow::Continue
                 });
             }
-            Action::Open { url, how } => match how {
-                How::Tab { select } => {
-                    if self.allow_new_tabs {
-                        let source = self.current();
-                        let new = self.open_tab(&url, select);
-                        if let Some(source) = source {
-                            self.place_after_opener(&new, &source);
+            Action::Open { url, how } => {
+                let url = crate::router::handler_url(&url).unwrap_or(url);
+                match how {
+                    How::Tab { select } => {
+                        if self.allow_new_tabs {
+                            let source = self.current();
+                            let new = self.open_tab(&url, select);
+                            if let Some(source) = source {
+                                self.place_after_opener(&new, &source);
+                            }
+                        } else if self.popup_policy == crate::workspace::PopupPolicy::Modal {
+                            self.open_modal(&url);
+                        } else if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
+                            f(&url);
                         }
-                    } else if self.popup_policy == crate::workspace::PopupPolicy::Modal {
-                        self.open_modal(&url);
-                    } else if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
-                        f(&url);
+                    }
+                    How::Window => {
+                        if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
+                            f(&url);
+                        }
+                    }
+                    How::Popup => self.open_modal(&url),
+                    How::Split => self.open_in_split(&url),
+                    How::Route(route) => {
+                        super::perform_route(&route, &url, Some(self));
                     }
                 }
-                How::Window => {
-                    if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
-                        f(&url);
-                    }
-                }
-                How::Popup => self.open_modal(&url),
-                How::Split => self.open_in_split(&url),
-                How::Route(route) => {
-                    super::perform_route(&route, &url, Some(self));
-                }
-            },
+            }
             Action::Media(cmd) => {
                 let (x, y) = (req.point.0 as f64 / view.user_zoom(), req.point.1 as f64 / view.user_zoom());
                 let op = match cmd {

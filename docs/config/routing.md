@@ -26,13 +26,62 @@ path containing `device` with a `user_code`). A rule written by you is tried fir
 particular sign-ins elsewhere (`match: { app_sign_in: true }`), and `routing.app_sign_in` changes the
 default for the whole profile or application. `browsah route test` shows when it applied.
 
-Many applications finish by redirecting to their own scheme (`claude://...`). A sign-in window opened
-this way may hand an address with *that* scheme (and only that one) to the desktop, which starts the
-application; the window then closes by itself. Any other scheme a page tries to open is blocked, and a message says which scheme
-(`Blocked a claude: link...`). Some sign-ins are not recognised that way: Claude Desktop's sign-in returns to
-`https://claude.ai/desktop/callback`, an ordinary web address, and only that page then opens `claude://`. List such a scheme in
-`routing.desktop_schemes` (`desktop_schemes: [claude]`) and any page may hand it to the desktop's handler
-([research](../research/claude-desktop-sign-in.md)).
+Many applications finish by redirecting to their own scheme (`claude://...`), which goes to the desktop
+like any other scheme browsah does not handle. A sign-in window whose address named that scheme closes by
+itself once it has handed it over.
+
+## Schemes browsah does not handle
+
+browsah shows `http`, `https`, `file`, `about`, `data`, `blob`, `javascript`, `view-source`, `filesystem`,
+`ws`, `wss` and Chromium's own (`chrome`, `chrome-extension`, `chrome-error`, `chrome-untrusted`, `devtools`).
+An address with **any other scheme** (`mailto`, `tel`, `zoommtg`, `claude`...) that a page opens is handed to the
+**desktop's handler**, which starts the application registered for it. The page that had the link stays as it
+was, and no new tab or popup is made. This needs no configuration, and browsah does not ask first: any page you
+visit, including a frame inside it, can start an installed application this way.
+
+To open a scheme in a web application instead, give it a handler (below). To stop a scheme, block it with a rule:
+
+```yaml
+routing:
+  rules:
+    - name: No meeting links
+      match: { scheme: [zoommtg, msteams] }
+      open: block
+```
+
+A rule is read for these addresses only to block them; other actions do not change where a page's `mailto:` link
+goes (the desktop). The rule has to match a clicked link: leave `match.kind` at its default.
+
+## Scheme handlers: `mailto` links in Gmail
+
+`routing.scheme_handlers` turns a scheme into a web address, with `%s` replaced by the whole link, encoded (what a page's
+`registerProtocolHandler` receives). The web address then follows the rules like any other, so it can open in a web app, a workspace or
+another profile. For Gmail as a [web app](webapp.md) with the id `gmail` (`browsah app add gmail --url https://mail.google.com/ --scope mail.google.com`), in the profile's
+`profile.yaml`. By default each mail link gets a new window of the app (`multiple_windows`); set `multiple_tabs: true` in its
+`app.yaml` for a tab instead. With both off, a mail link replaces what the one window shows, a half-written draft included.
+
+```yaml
+routing:
+  scheme_handlers:
+    mailto: "https://mail.google.com/mail/?extsrc=mailto&url=%s"
+  rules:
+    - name: Mail opens in the Gmail app
+      match: { url: ["mail.google.com"] }
+      open: app:gmail
+```
+
+- **A link in a page** opens the web address where the rules say, or in a new tab, and the page with the link stays. A link clicked in the
+  Gmail app itself opens in that app.
+- **A link from another application** reaches browsah once browsah is the desktop's handler for the scheme. A profile's launcher entry
+  (`browsah profile install <id>`, then kept up to date when browsah starts or reloads) registers the schemes of that profile and the
+  application's, and the [selector's](selector.md) entry those of every profile. Choose it in the desktop's *Default apps*, or run
+  `xdg-mime default be.geee.browsah.<profile>.desktop x-scheme-handler/mailto` (`be.geee.browsah.desktop` for the selector).
+- Check it without a browser: `browsah route test "mailto:a@example.com" --profile <id>` prints the web address and the rule that takes
+  it. If the app is not chosen, the address is outside the app's `scope`.
+- The rules judge the **web address**, for links from other applications and for the selector. Only a `block` rule on the scheme itself
+  applies to a page's link.
+- A scheme without a handler in the profile still goes to the desktop. If the desktop would only give it back to the same profile (or the
+  selector), nothing is opened and a message says so.
 
 ## Links that go through a redirector
 
@@ -102,7 +151,7 @@ link from another application is first judged. `--from` is `external` (the defau
 | `routing.unwrap[].url` | list of text | required | Address patterns of the redirector: `host` or `host/path`, as for a pinned tab's scope (`example.com/out`). Any one may match. |
 | `routing.unwrap[].param` | text or list of text | required | The query parameter that holds the address it sends you to (the first one present whose value is a web address is used). |
 | `routing.unwrap_known` | bool | `true` | `false` turns off the built-in list of redirectors. A profile's value overrides the application's. |
-| `routing.desktop_schemes` | list of text | none | URL schemes (`claude`, `zoommtg`) that any page may **hand to the desktop** (the operating system's registered handler, which starts that application; browsah never opens them itself). The navigation is cancelled when it is handed over, so the tab keeps the page it was on (no "This site can't be reached" page). Without this a page's address with such a scheme is blocked. Names only, no `://`; `http`, `https`, `file`, `javascript` and the like are ignored with a warning. A profile's list is added to the application's. Applies as soon as the file is reloaded; workspace files do not have it. Only allow applications you trust: any page you visit may then launch them. See the paragraph on sign-ins started by other applications above. |
+| `routing.scheme_handlers` | map of scheme to address | none | Schemes to open as a web address instead of handing to the desktop (see [Scheme handlers](#scheme-handlers-mailto-links-in-gmail)). The address is `http` or `https` and contains `%s`. Schemes browsah shows itself, and entries that break these rules, are ignored with a warning. A profile's entry replaces the application's for the same scheme; workspace files do not have it. Applies when the file is reloaded. |
 | `routing.follow_redirects` | bool | `false` | Also judge where a clicked link's **redirects** lead (see below). A profile's value overrides the application's. |
 
 **Actions** (`open:` and `routing.external`):
@@ -125,9 +174,9 @@ routing:
     - name: Work mail
       match: { url: ["mail.example.com", "calendar.example.com"] }
       open: workspace:mail
-    - name: Meetings go to the desktop client
-      match: { scheme: [zoommtg, msteams] }
-      open: system
+    - name: No Teams client from a page
+      match: { scheme: [msteams] }
+      open: block
     - name: Chat links open in their own workspace, whatever clicks them
       match: { url: ["chat.example.com"], from: [external, "workspace:mail"] }
       open: workspace:chat
