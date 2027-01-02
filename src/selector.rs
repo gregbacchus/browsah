@@ -159,7 +159,11 @@ pub fn run(url: Option<&str>) -> i32 {
     let ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
     // The application's routing rules may already name a profile (or block the link).
     let rule_action = match url {
-        Some(u) => Router::load(&app_file, None).route(&Request { url: u.to_owned(), source: Source::External, kind: Kind::External, target: Target::SameTab }).action,
+        Some(u) => {
+            let router = Router::load(&app_file, None);
+            let url = router.handler_url(u).unwrap_or_else(|| u.to_owned());
+            router.route(&Request { url, source: Source::External, kind: Kind::External, target: Target::SameTab }).action
+        }
         None => Action::Allow,
     };
     match decide(&ids, loaded.config.default_profile.as_deref(), &rule_action) {
@@ -235,10 +239,17 @@ fn check() -> i32 {
     result.get()
 }
 
+/// The schemes any profile handles (`routing.scheme_handlers`): the selector is registered for all of them.
+pub fn handled_schemes() -> Vec<String> {
+    let mut files = vec![crate::config::default_path()];
+    files.extend(profile::list().iter().map(|p| p.dir.join("profile.yaml")));
+    crate::router::handler_schemes(&files)
+}
+
 // ---- the desktop entry ---------------------------------------------------------------------------
 
 /// The `.desktop` entry of the selector: the system's web browser, which asks for a profile.
-pub fn desktop_entry(exe: &Path, libs: &Path) -> String {
+pub fn desktop_entry(exe: &Path, libs: &Path, schemes: &[String]) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -252,7 +263,8 @@ pub fn desktop_entry(exe: &Path, libs: &Path) -> String {
          StartupNotify=true\n\
          StartupWMClass={id}\n\
          Categories=Network;WebBrowser;\n\
-         MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n",
+         MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;{more}\n",
+        more = profile::mime_types(schemes),
         libs = profile::exec_quote(&libs.to_string_lossy()),
         exe = profile::exec_quote(&exe.to_string_lossy()),
         id = SELECTOR_APP_ID,
@@ -284,7 +296,7 @@ pub fn selector_cli(args: &[String]) -> i32 {
             };
             let result = std::fs::create_dir_all(profile::applications_dir())
                 .and_then(|_| std::fs::create_dir_all(profile::icons_dir()))
-                .and_then(|_| std::fs::write(&entry, desktop_entry(&exe, &libs)))
+                .and_then(|_| std::fs::write(&entry, desktop_entry(&exe, &libs, &handled_schemes())))
                 .and_then(|_| std::fs::write(&icon, icon_svg()));
             if let Err(e) = result {
                 eprintln!("cannot write the desktop entry: {e}");
@@ -361,7 +373,8 @@ mod tests {
 
     #[test]
     fn desktop_entry_is_the_web_browser_and_quotes_paths() {
-        let d = desktop_entry(Path::new("/opt/my apps/browsah"), Path::new("/opt/my apps"));
+        let d = desktop_entry(Path::new("/opt/my apps/browsah"), Path::new("/opt/my apps"), &["mailto".to_owned()]);
+        assert!(d.contains("x-scheme-handler/https;x-scheme-handler/mailto;\n"));
         assert!(d.contains("Name=Browsah\n") && d.contains("select %U"));
         assert!(d.contains("x-scheme-handler/http;") && d.contains("x-scheme-handler/https;"));
         assert!(d.contains("StartupWMClass=be.geee.browsah\n") && d.contains("Icon=be.geee.browsah\n"));

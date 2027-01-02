@@ -185,6 +185,12 @@ pub fn desktop_entry(profile: &Profile, w: &Workspace, exe: &Path, libs: &Path) 
     entry
 }
 
+/// `current` with its `MimeType=` line taken from `fresh`.
+fn with_mime_types(current: &str, fresh: &str) -> String {
+    let Some(mime) = fresh.lines().find(|l| l.starts_with("MimeType=")) else { return current.to_owned() };
+    current.lines().map(|l| if l.starts_with("MimeType=") { mime } else { l }).map(|l| format!("{l}\n")).collect()
+}
+
 /// Write launcher entries again where they are out of date: the program moved (a package upgrade removes the old
 /// versioned directory), an app's `multiple_windows` or name changed, the generated icon changed. Covers every profile's
 /// entry and apps and the selector's. Only entries that already exist are touched, never created.
@@ -211,7 +217,7 @@ pub fn refresh_launchers(running: &Profile) {
         let own = profile.id == running.id;
         let entry = profile::applications_dir().join(format!("{}.desktop", profile.app_id()));
         if wanted(&entry, own) {
-            rewrite(entry, profile::desktop_entry(profile, &exe, &libs));
+            rewrite(entry, profile::desktop_entry(profile, &exe, &libs, &profile::handled_schemes(profile)));
         }
         rewrite(profile::icons_dir().join(format!("{}.svg", profile.app_id())), profile::icon_svg(profile));
         for w in Workspace::list_apps(profile) {
@@ -227,8 +233,13 @@ pub fn refresh_launchers(running: &Profile) {
     }
     let selector_id = crate::selector::SELECTOR_APP_ID;
     let selector_entry = profile::applications_dir().join(format!("{selector_id}.desktop"));
+    let schemes = crate::selector::handled_schemes();
     if wanted(&selector_entry, false) {
-        rewrite(selector_entry, crate::selector::desktop_entry(&exe, &libs));
+        rewrite(selector_entry, crate::selector::desktop_entry(&exe, &libs, &schemes));
+    } else if let Ok(current) = std::fs::read_to_string(&selector_entry) {
+        // Another build's entry: keep it, but register the schemes handled now.
+        let now = with_mime_types(&current, &crate::selector::desktop_entry(&exe, &libs, &schemes));
+        rewrite(selector_entry, now);
     }
     rewrite(profile::icons_dir().join(format!("{selector_id}.svg")), crate::selector::icon_svg());
     if changed {

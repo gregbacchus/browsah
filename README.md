@@ -63,7 +63,7 @@ browsah --profile=work --workspace=mail
 ```
 
 Options: [docs/config/workspace.md](docs/config/workspace.md). Where links go (from other applications and from
-pages) is set by routing rules, tried without a browser by `browsah route test`: [docs/config/routing.md](docs/config/routing.md). Right-click a tab to send it to another workspace. `Ctrl+Shift+N` (or the main menu, or `--new-window`) opens an ephemeral window
+pages) is set by routing rules, tried without a browser by `browsah route test`: [docs/config/routing.md](docs/config/routing.md). Links of other schemes (`mailto`, `zoommtg`...) go to the desktop's handler, unless `routing.scheme_handlers` opens them as a web address, so a Gmail web app can be the mail handler ([how](docs/config/routing.md#scheme-handlers-mailto-links-in-gmail)). Right-click a tab to send it to another workspace. `Ctrl+Shift+N` (or the main menu, or `--new-window`) opens an ephemeral window
 (not remembered), `Ctrl+D` bookmarks the page in a workspace window. Bookmarks are in the list-with-a-star menu at the left of the tab bar; right-click one
 and choose **Rename bookmark…** to change its name. The split button in the header (or **Open in split pane** on a link, an image or a bookmark) shows two pages side by side in one tab; the address bar and the page commands follow the pane you last used, and either pane can be closed.
 

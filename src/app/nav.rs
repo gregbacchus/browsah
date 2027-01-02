@@ -3,12 +3,16 @@
 
 /// Schemes accepted exactly as typed. `javascript:` is deliberately not here: typing it in the
 /// address bar is a classic way to be tricked into running a script, so it is searched for.
-const EXPLICIT: &[&str] = &["http://", "https://", "file:", "about:", "data:", "view-source:", "chrome://", "blob:"];
+const EXPLICIT: &[&str] = &["http://", "https://", "file:", "about:", "data:", "view-source:", "chrome://", "blob:", "mailto:", "tel:"];
 
 pub fn resolve(input: &str, search_url: &str) -> String {
     let text = input.trim();
     if text.is_empty() {
         return "about:blank".into();
+    }
+    // `routing.scheme_handlers`: such a link is the web address it stands for, wherever it came from.
+    if let Some(url) = crate::router::handler_url(text) {
+        return url;
     }
     let lower = text.to_ascii_lowercase();
     if EXPLICIT.iter().any(|s| lower.starts_with(s)) {

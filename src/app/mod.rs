@@ -1805,9 +1805,6 @@ impl Shell {
                     self.tab_view.close_page_finish(&page, false);
                 }
             }
-            ViewEvent::SchemeBlocked(scheme) => {
-                self.toast(&format!("Blocked a {scheme}: link. It is not handed to the desktop. To do that, add {scheme} to routing.desktop_schemes"));
-            }
             ViewEvent::ExternalLaunch { scheme, url, signin } => {
                 LAUNCHED.with(|l| l.borrow_mut().push(url.clone()));
                 // The sign-in handed its result to the application: an ephemeral window with only
@@ -1816,8 +1813,8 @@ impl Shell {
                     eprintln!("browsah: handing a {scheme}: address to the desktop");
                 }
                 if std::env::var_os("BROWSAH_NO_OS_LAUNCH").is_none() && !NO_OS_LAUNCH.with(|f| f.get()) {
-                    if let Err(e) = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE) {
-                        self.toast(&format!("Cannot open {url}: {e}"));
+                    if let Err(e) = launch_desktop(&url) {
+                        self.toast(&e);
                     }
                 }
                 if signin && self.workspace.is_none() && self.tab_count() == 1 {
@@ -3399,7 +3396,7 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
                 return;
             }
             let test_run = first && (opts.selftest || opts.latency);
-            let url = if !first {
+            let mut url = if !first {
                 None
             } else if opts.selftest {
                 Some(selftest::start_url())
@@ -3408,6 +3405,12 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
             } else {
                 opts.url.as_deref().map(|u| nav::resolve(u, &cfg.borrow().search_url))
             };
+            // A link that starts the browser is routed like one handed to it while running: delivered once the windows are up.
+            let routable = first && !test_run && !opts.new_window && opts.workspace.is_none();
+            let routed = url.take_if(|u| {
+                let request = crate::router::Request { url: crate::router::unwrap_url(u), source: crate::router::Source::External, kind: crate::router::Kind::External, target: crate::router::Target::SameTab };
+                routable && crate::router::route(&request).action != crate::router::Action::Allow
+            });
             let named = first.then_some(opts.workspace.as_deref()).flatten();
             let ids = activation_workspaces(named, first && opts.app, test_run || (first && opts.new_window), || startup_workspaces(&profile, named.is_none()));
             let mut opened = false;
@@ -3421,6 +3424,9 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
             if !opened {
                 let start = url.unwrap_or_else(|| cfg.borrow().home_page.clone());
                 new_window(app, None, &start, Vec::new());
+            }
+            if let Some(u) = routed {
+                app.open(&[gio::File::for_uri(&u)], "");
             }
         }
     });
@@ -3457,7 +3463,7 @@ pub fn run(app: adw::Application, opts: Rc<Options>, loaded: config::Loaded, pro
                         if crate::router::looks_like_app_sign_in(url) {
                             s.private.set(true);
                             if let (Some(scheme), Some(t)) = (crate::router::sign_in_callback_scheme(url), s.tabs().last()) {
-                                t.view().allow_scheme(&scheme);
+                                t.view().expect_signin_scheme(&scheme);
                             }
                         }
                     }
@@ -3587,6 +3593,24 @@ fn workspace_css(class: &str, bg: &str, frame: &crate::config::FrameConfig) -> S
     css
 }
 
+/// Hand an address to the desktop's handler, unless that is this profile (or the profile selector, which would pick a profile
+/// again): the address would come straight back.
+fn launch_desktop(url: &str) -> Result<(), String> {
+    if let Some(scheme) = crate::router::desktop_scheme(url) {
+        let own = gio::Application::default().and_then(|a| a.application_id());
+        let default = gio::AppInfo::default_for_uri_scheme(&scheme).and_then(|a| a.id());
+        if default.is_some_and(|d| is_ourselves(&d, own.as_deref())) {
+            return Err(format!("browsah is the desktop's {scheme} handler but has nothing to open it with: set routing.scheme_handlers.{scheme} in this profile"));
+        }
+    }
+    gio::AppInfo::launch_default_for_uri(url, gio::AppLaunchContext::NONE).map_err(|e| format!("Cannot open {url}: {e}"))
+}
+
+fn is_ourselves(desktop_id: &str, own_app_id: Option<&str>) -> bool {
+    let id = desktop_id.trim_end_matches(".desktop");
+    id == crate::selector::SELECTOR_APP_ID || Some(id) == own_app_id
+}
+
 /// Carry out the router's decision for a link. `origin` is the window the link came from (for
 /// messages), if any. `Allow` is not handled here: it means "carry on as usual".
 fn perform_route(action: &crate::router::Action, url: &str, origin: Option<&Rc<Shell>>) -> Option<Rc<Shell>> {
@@ -3628,8 +3652,8 @@ fn perform_route(action: &crate::router::Action, url: &str, origin: Option<&Rc<S
                 if let Some(f) = NEW_EPHEMERAL.with(|f| f.borrow().clone()) {
                     f(url);
                 }
-            } else if let Err(e) = gio::AppInfo::launch_default_for_uri(url, gio::AppLaunchContext::NONE) {
-                say(&format!("Cannot open {url}: {e}"));
+            } else if let Err(e) = launch_desktop(url) {
+                say(&e);
             }
         }
         Action::Profile { profile, workspace } => {
@@ -4054,6 +4078,7 @@ fn reload(cfg: &Rc<RefCell<Config>>, app_file: &std::path::Path, profile_file: &
     let debug = std::env::var_os("BROWSAH_DEBUG").is_some();
     if let Some(profile) = PROFILE.with(|p| p.borrow().clone()) {
         install_router(app_file, &profile); // routing rules reload with the rest
+        std::thread::spawn(move || crate::webapp::refresh_launchers(&profile)); // `routing.scheme_handlers` are registered there
     }
     let process = match config::load_effective(app_file, Some(profile_file)) {
         Ok(l) => l,

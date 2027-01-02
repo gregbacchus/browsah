@@ -18,7 +18,7 @@ use crate::profile::{Profile, DEFAULT_ID};
 use crate::workspace::{scope_matches, Workspace};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -292,8 +292,9 @@ pub struct RoutingConfig {
     pub unwrap_known: Option<bool>,
     /// Also route where a clicked link's redirects lead (default `false`; see `Router::follow_redirects`).
     pub follow_redirects: Option<bool>,
-    /// URL schemes (`claude`, `zoommtg`) any page may hand to the desktop's handler; the application's and the profile's lists are joined.
-    pub desktop_schemes: Vec<String>,
+    /// Schemes (`mailto`) to open as a web address instead of handing them to the desktop: scheme to an `http(s)` address with `%s`
+    /// where the whole encoded link goes. A profile's entries override the application's.
+    pub scheme_handlers: BTreeMap<String, String>,
     pub rules: Vec<RuleConfig>,
 }
 
@@ -441,6 +442,8 @@ impl Rule {
 /// All the rules of a profile process.
 #[derive(Debug, Clone, Default)]
 pub struct Router {
+    /// `routing.scheme_handlers`, checked: scheme (lower case) to address template.
+    scheme_handlers: BTreeMap<String, String>,
     by_workspace: HashMap<String, Vec<Rule>>,
     /// Each web app's scope (patterns of `workspace::scope_matches`): a rule that opens an app only takes addresses in it.
     app_scopes: HashMap<String, Vec<String>>,
@@ -455,8 +458,6 @@ pub struct Router {
     unwrappers: Vec<Unwrapper>,
     no_known_unwrap: bool,
     follow_redirects: bool,
-    /// Schemes a page may hand to the desktop (`routing.desktop_schemes`), lower case.
-    desktop_schemes: Vec<String>,
     /// Problems found while loading (invalid rules are skipped).
     pub warnings: Vec<String>,
 }
@@ -499,16 +500,17 @@ impl Router {
         let mut warnings = Vec::new();
         let app_cfg = read_routing(app_file, &mut warnings);
         router.app = compile_all("application", app_file, &app_cfg, &mut warnings);
+        add_handlers(&mut router.scheme_handlers, &app_cfg, &mut warnings);
         let mut external = app_cfg.external.clone();
         let mut sign_in = app_cfg.app_sign_in.clone();
         let mut unwrappers: Vec<Unwrapper> = app_cfg.unwrap.iter().map(Unwrapper::from_config).collect();
         let mut unwrap_known = app_cfg.unwrap_known;
         let mut follow = app_cfg.follow_redirects;
-        let mut desktop_schemes = app_cfg.desktop_schemes.clone();
         if let Some(p) = profile {
             let file = p.dir.join("profile.yaml");
             let cfg = read_routing(&file, &mut warnings);
             router.profile = compile_all("profile", &file, &cfg, &mut warnings);
+            add_handlers(&mut router.scheme_handlers, &cfg, &mut warnings);
             if cfg.external.is_some() {
                 external = cfg.external.clone();
             }
@@ -518,7 +520,6 @@ impl Router {
             unwrappers.extend(cfg.unwrap.iter().map(Unwrapper::from_config));
             unwrap_known = cfg.unwrap_known.or(unwrap_known);
             follow = cfg.follow_redirects.or(follow);
-            desktop_schemes.extend(cfg.desktop_schemes.iter().cloned());
             for w in Workspace::list_apps(p) {
                 if let Some(app) = &w.config.app {
                     router.app_scopes.insert(w.id.clone(), crate::webapp::route_patterns(app));
@@ -536,16 +537,6 @@ impl Router {
         router.unwrappers = unwrappers;
         router.no_known_unwrap = unwrap_known == Some(false);
         router.follow_redirects = follow == Some(true);
-        for scheme in desktop_schemes {
-            let scheme = scheme.trim().trim_end_matches(['/', ':']).to_lowercase();
-            if scheme.is_empty() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
-                warnings.push(format!("routing.desktop_schemes: {scheme:?} is not a URL scheme; ignored"));
-            } else if matches!(scheme.as_str(), "http" | "https" | "file" | "javascript" | "data" | "blob" | "about" | "chrome" | "view-source") {
-                warnings.push(format!("routing.desktop_schemes: {scheme} is handled by the browser itself; ignored"));
-            } else if !router.desktop_schemes.contains(&scheme) {
-                router.desktop_schemes.push(scheme);
-            }
-        }
         router.external = external.and_then(|e| match Action::parse(&e) {
             Ok(a) => Some(a),
             Err(err) => {
@@ -586,6 +577,20 @@ impl Router {
     /// Decide, and list how every rule fared (layer, position, name, `matched` or the reason it did not).
     pub fn explain(&self, req: &Request) -> (Decision, Vec<(String, usize, Option<String>, String)>) {
         self.explain_inner(req, false)
+    }
+
+    /// The web address the scheme's handler gives for `url`, if it has one.
+    pub fn handler_url(&self, url: &str) -> Option<String> {
+        let template = self.scheme_handlers.get(&desktop_scheme(url)?)?;
+        // As `encodeURIComponent`, which is what a page's `registerProtocolHandler` gets.
+        let mut encoded = String::new();
+        for b in url.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => encoded.push(b as char),
+                _ => encoded.push_str(&format!("%{b:02X}")),
+            }
+        }
+        Some(template.replace("%s", &encoded))
     }
 
     /// Where the link would go if modals did not exist: what the "move to workspace" button of a modal
@@ -781,10 +786,42 @@ pub fn follow_redirects() -> bool {
     CURRENT.read().ok().and_then(|g| g.clone()).is_some_and(|r| r.follow_redirects)
 }
 
-/// Whether `routing.desktop_schemes` lets a page hand an address with this scheme to the desktop.
-pub fn scheme_allowed(scheme: &str) -> bool {
-    let scheme = scheme.to_lowercase();
-    CURRENT.read().ok().and_then(|g| g.clone()).is_some_and(|r| r.desktop_schemes.contains(&scheme))
+/// Schemes browsah shows itself. An address with any other scheme is for the desktop's handler.
+const OWN_SCHEMES: &[&str] = &["http", "https", "file", "about", "data", "blob", "javascript", "chrome", "chrome-extension", "chrome-error", "chrome-untrusted", "devtools", "view-source", "ws", "wss", "filesystem"];
+
+/// The scheme (lower case) of an address the desktop's handler is to open: `None` for one browsah handles, or for no scheme at all.
+pub fn desktop_scheme(url: &str) -> Option<String> {
+    let scheme = url.split_once(':')?.0.to_lowercase();
+    let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    (valid && !OWN_SCHEMES.contains(&scheme.as_str())).then_some(scheme)
+}
+
+/// Take the valid entries of a layer's `routing.scheme_handlers` into `into` (later layers win).
+fn add_handlers(into: &mut BTreeMap<String, String>, cfg: &RoutingConfig, warnings: &mut Vec<String>) {
+    for (scheme, template) in &cfg.scheme_handlers {
+        let name = scheme.trim().trim_end_matches(['/', ':']).to_lowercase();
+        if desktop_scheme(&format!("{name}:")).as_deref() != Some(name.as_str()) {
+            warnings.push(format!("routing.scheme_handlers: {scheme:?} is not a scheme that can be handled (browsah shows it itself, or it is not a scheme); ignored"));
+        } else if !(template.starts_with("https://") || template.starts_with("http://")) || !template.contains("%s") {
+            warnings.push(format!("routing.scheme_handlers.{name}: {template:?} is not a web address with %s in it; ignored"));
+        } else {
+            into.insert(name, template.clone());
+        }
+    }
+}
+
+/// The schemes with a handler in any of these configuration files (the launcher entries register them with the desktop).
+pub fn handler_schemes(files: &[std::path::PathBuf]) -> Vec<String> {
+    let mut handlers = BTreeMap::new();
+    for file in files {
+        add_handlers(&mut handlers, &read_routing(file, &mut Vec::new()), &mut Vec::new());
+    }
+    handlers.into_keys().collect()
+}
+
+/// The web address `routing.scheme_handlers` gives for `url`, if its scheme has a handler.
+pub fn handler_url(url: &str) -> Option<String> {
+    CURRENT.read().ok().and_then(|g| g.clone())?.handler_url(url)
 }
 
 /// Like `route`, with modal rules skipped (see `Router::route_ignoring_modal`).
@@ -900,12 +937,17 @@ pub fn cli(args: &[String]) -> i32 {
             }
         }
     }
-    let effective = router.unwrap(&url);
+    let unwrapped = router.unwrap(&url);
+    let handled = router.handler_url(&unwrapped);
+    let effective = handled.clone().unwrap_or_else(|| unwrapped.clone());
     let req = Request { url: effective.clone(), source: source.clone(), kind, target };
     let (decision, trace) = router.explain(&req);
     println!("address:  {url}");
-    if effective != url {
-        println!("unwrapped: {effective}   (a redirector; the rules judge where it leads)");
+    if unwrapped != url {
+        println!("unwrapped: {unwrapped}   (a redirector; the rules judge where it leads)");
+    }
+    if handled.is_some() {
+        println!("handled:  {effective}   (routing.scheme_handlers; the rules judge this address)");
     }
     println!("from:     {from}   kind: {kind:?}   target: {target:?}");
     println!("rules:    {}", match &profile {
@@ -1230,19 +1272,38 @@ mod tests {
     }
 
     #[test]
-    fn desktop_schemes_join_and_ignore_the_browsers_own() {
-        let dir = std::env::temp_dir().join(format!("browsah-allow-schemes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("config.yaml");
-        std::fs::write(&file, "routing:\n  desktop_schemes: [Claude, 'zoommtg://', https, 'bad scheme']\n").unwrap();
-        let r = Router::load(&file, None);
-        assert_eq!(r.desktop_schemes, vec!["claude", "zoommtg"]);
-        assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
-        install(r);
-        assert!(scheme_allowed("CLAUDE") && !scheme_allowed("msteams"));
-        install(Router::default());
-        assert!(!scheme_allowed("claude"));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn only_schemes_the_browser_does_not_handle_go_to_the_desktop() {
+        for (url, scheme) in [("mailto:a@b.c", "mailto"), ("CLAUDE://x", "claude"), ("zoommtg://join", "zoommtg"), ("com.example.app:/cb", "com.example.app"), ("ftp://a.example/", "ftp")] {
+            assert_eq!(desktop_scheme(url).as_deref(), Some(scheme), "{url}");
+        }
+        for url in ["http://a.example/", "HTTPS://a.example/", "file:///tmp/a", "about:blank", "data:text/plain,a", "javascript:void(0)", "chrome-extension://abc/popup.html", "devtools://devtools/x", "a.example", "", ":x", "a b:c"] {
+            assert_eq!(desktop_scheme(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn scheme_handlers_make_web_addresses_and_the_profile_wins() {
+        let mut handlers = BTreeMap::new();
+        let mut warnings = Vec::new();
+        let layer = |yaml: &str| serde_yaml_ng::from_str::<RoutingConfig>(yaml).unwrap();
+        add_handlers(&mut handlers, &layer("scheme_handlers: { mailto: 'https://a.example/?u=%s', tel: 'https://t.example/%s', https: 'https://x/%s', bad: 'https://x/', worse: 'ftp://x/%s' }"), &mut warnings);
+        add_handlers(&mut handlers, &layer("scheme_handlers: { 'MAILTO:': 'https://mail.google.com/mail/?extsrc=mailto&url=%s' }"), &mut warnings);
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        let r = Router { scheme_handlers: handlers, ..Router::default() };
+        assert_eq!(r.handler_url("mailto:a@b.c?subject=A%26B c").as_deref(), Some("https://mail.google.com/mail/?extsrc=mailto&url=mailto%3Aa%40b.c%3Fsubject%3DA%2526B%20c"));
+        assert_eq!(r.handler_url("TEL:1").as_deref(), Some("https://t.example/TEL%3A1"));
+        assert_eq!(r.handler_url("zoommtg://x"), None);
+        assert_eq!(r.handler_url("https://a.example/"), None);
+    }
+
+    #[test]
+    fn a_gmail_compose_address_is_delivered_to_the_app() {
+        let mut r = rules("rules:\n  - match: { url: ['mail.google.com'] }\n    open: app:gmail\n");
+        let web = "https://mail.google.com/mail/?extsrc=mailto&url=mailto%3Aa%40b.c";
+        for scope in ["mail.google.com", "mail.google.com/mail/*"] {
+            r.app_scopes.insert("gmail".into(), vec![scope.into()]);
+            assert_eq!(r.route(&req(web, Source::External, Kind::External, Target::SameTab)).action, Action::App("gmail".into()), "{scope}");
+        }
     }
 
     #[test]

@@ -1944,10 +1944,6 @@ async fn run_routing(shell: &Rc<Shell>, r: &mut Report) {
     // An address the desktop is to handle (`claude://` after a sign-in): handed over, and the tab keeps the page it was on, with no
     // "This site can't be reached" page in its place.
     {
-        let rules = std::env::temp_dir().join("browsah-desktop-scheme.yaml");
-        std::fs::write(&rules, "routing:\n  desktop_schemes: [browsahtest]\n").expect("rules");
-        let routing_before = crate::router::Router::load(&app_rules, Some(&profile));
-        crate::router::install(crate::router::Router::load(&rules, Some(&profile)));
         super::NO_OS_LAUNCH.with(|f| f.set(true));
         let tab = shell.current().expect("tab");
         tab.view().navigate(&format!("http://localhost:{port}/b.html"));
@@ -1959,6 +1955,42 @@ async fn run_routing(shell: &Rc<Shell>, r: &mut Report) {
         let (title, address) = { let s = tab.state.borrow(); (s.title.clone(), s.address.clone()) };
         r.check("an address for the desktop's handler is handed over", launched && super::LAUNCHED.with(|l| l.borrow().last().is_some_and(|u| u.starts_with("browsahtest://"))), || format!("{:?}", super::LAUNCHED.with(|l| l.borrow().clone())));
         r.check("and the tab keeps its page (no error page for the unknown scheme)", title == "Page B" && address.starts_with("http://localhost"), || format!("{title:?} {address:?}"));
+        let before = super::LAUNCHED.with(|l| l.borrow().len());
+        let rules = std::env::temp_dir().join("browsah-desktop-scheme.yaml");
+        std::fs::write(&rules, "routing:\n  rules:\n    - match: { scheme: [browsahblocked] }\n      open: block\n").expect("rules");
+        let routing_before = crate::router::Router::load(&app_rules, Some(&profile));
+        crate::router::install(crate::router::Router::load(&rules, Some(&profile)));
+        tab.view().navigate("browsahblocked://x");
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        let title = tab.state.borrow().title.clone();
+        r.check("a block rule keeps an address from the desktop", super::LAUNCHED.with(|l| l.borrow().len()) == before && title == "Page B", || format!("{title:?} {:?}", super::LAUNCHED.with(|l| l.borrow().clone())));
+        // `routing.scheme_handlers`: a mail link becomes a web address, which a rule gives to a web app.
+        let appdir = profile.apps_dir().join("rmail");
+        let _ = std::fs::remove_dir_all(&appdir);
+        if let Ok(s) = crate::store::Store::open(&db) {
+            let _ = s.delete_workspace("rmail");
+        }
+        std::fs::create_dir_all(&appdir).expect("app dir");
+        std::fs::write(appdir.join("app.yaml"), format!("name: Mail\nurl: 'http://localhost:{port}/scope.html'\n")).expect("app.yaml");
+        std::fs::write(&rules, format!("routing:\n  scheme_handlers:\n    mailto: 'http://localhost:{port}/b.html?to=%s'\n  rules:\n    - match: {{ url: ['localhost'] }}\n      open: app:rmail\n")).expect("rules");
+        crate::router::install(crate::router::Router::load(&rules, Some(&profile)));
+        // Every window of the app: by default (`multiple_windows`) another application's link gets a new one.
+        let mail_windows = || super::windows().into_iter().filter(|s| s.workspace.as_ref().is_some_and(|w| w.id == "rmail")).collect::<Vec<_>>();
+        let addresses = || mail_windows().iter().filter_map(|w| w.current().map(|t| t.state.borrow().address.clone())).collect::<Vec<_>>();
+        let address_has = |s: &str| addresses().iter().any(|a| a.contains(s));
+        tab.view().navigate("mailto:page@b.c");
+        let ok = wait_until(15_000, || address_has("b.html?to=mailto%3Apage%40b.c")).await;
+        let title = tab.state.borrow().title.clone();
+        r.check("a page's mail link opens in the web app that handles it", ok && title == "Page B" && super::LAUNCHED.with(|l| l.borrow().len()) == before, || format!("{ok} {title:?} {:?}", addresses()));
+        // Another application's link, as a second process forwards it.
+        app.open(&[gio::File::for_uri(&super::resolve_address("mailto:desk@b.c?subject=a%26b", ""))], "");
+        let ok = wait_until(15_000, || address_has("b.html?to=mailto%3Adesk%40b.c%3Fsubject%3Da%2526b")).await;
+        r.check("a mail link from another application opens in the web app", ok, || format!("{:?}", addresses()));
+        for w in mail_windows() {
+            w.window.close();
+        }
+        let _ = wait_until(5_000, || mail_windows().is_empty()).await;
+        let _ = std::fs::remove_dir_all(&appdir);
         super::NO_OS_LAUNCH.with(|f| f.set(false));
         crate::router::install(routing_before);
         let _ = std::fs::remove_file(&rules);

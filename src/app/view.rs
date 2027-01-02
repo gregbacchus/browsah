@@ -149,10 +149,8 @@ pub enum ViewEvent {
     Fullscreen(bool),
     /// Find in page: how many matches and which one is active (1-based; 0 for none).
     FindResult { count: i32, active: i32 },
-    /// The page navigated to an expected non-web scheme and it was handed to the desktop.
+    /// The page opened an address browsah does not handle and it is to be handed to the desktop.
     ExternalLaunch { scheme: String, url: String, signin: bool },
-    /// The page tried to open an address with a scheme that is not allowed (`routing.desktop_schemes`: schemes handed to the desktop's handler); nothing was launched.
-    SchemeBlocked(String),
     /// The router sent this link elsewhere; the navigation was cancelled and this is what to do.
     Route { action: crate::router::Action, url: String },
     /// A main-frame navigation left the view's scope and was cancelled (see `set_scope`): open it elsewhere.
@@ -447,8 +445,8 @@ struct Shared {
     scope: Mutex<Vec<String>>,
     /// The workspace this view's tab is in (`None`: an ephemeral window); the router's source.
     workspace: Mutex<Option<String>>,
-    /// URL schemes this view may hand to the desktop (see `on_protocol_execution`).
-    allowed_schemes: Mutex<Vec<String>>,
+    /// Schemes a sign-in in this view is expected to return on (see `expect_signin_scheme`).
+    signin_schemes: Mutex<Vec<String>>,
     /// What a script popup from this view becomes.
     popup_policy: Mutex<crate::workspace::PopupPolicy>,
     /// What the configuration says about permissions, and where downloads go (set by the shell).
@@ -628,7 +626,7 @@ impl Shared {
             nav: Mutex::new((Vec::new(), 0)),
             scope: Mutex::new(Vec::new()),
             workspace: Mutex::new(None),
-            allowed_schemes: Mutex::new(Vec::new()),
+            signin_schemes: Mutex::new(Vec::new()),
             popup_policy: Mutex::new(crate::workspace::PopupPolicy::Tab),
             permissions: Mutex::new(crate::permissions::PermissionsConfig::default()),
             cookies: Mutex::new(crate::cookies::CookiesConfig::default()),
@@ -959,6 +957,10 @@ wrap_life_span_handler! {
         ) -> ::std::os::raw::c_int {
             let (Some(window_info), Some(client), Some(settings)) = (window_info, client, settings) else { return 1 };
             if user_gesture == 0 {
+                return 1;
+            }
+            // Before any tab or popup is made for it, so that no blank one is left behind.
+            if target_url.is_some_and(|u| handed_to_desktop(&self.shared, &u.to_string())) {
                 return 1;
             }
             // `target=_blank` links, and `window.open(url)` without window features, ask for a tab:
@@ -1308,18 +1310,27 @@ impl CookieRules {
     }
 }
 
-/// Schemes the browser shows itself: never handed to the desktop, whatever a list says.
-const OWN_SCHEMES: &[&str] = &["http", "https", "file", "about", "data", "blob", "javascript", "chrome", "chrome-extension", "chrome-error", "chrome-untrusted", "devtools", "view-source", "ws", "wss", "ftp", "filesystem"];
-
-/// Whether an address with this scheme is one to hand to the desktop's handler (`routing.desktop_schemes`, a sign-in's expected callback,
-/// `BROWSAH_ALLOW_SCHEMES`): `Some(true)` when this view expects it as a sign-in's callback, `Some(false)` when it is merely allowed.
-fn desktop_scheme(shared: &Shared, scheme: &str) -> Option<bool> {
-    if scheme.is_empty() || OWN_SCHEMES.contains(&scheme) {
-        return None;
+/// Hand an address browsah does not handle (`router::desktop_scheme`) to the desktop, unless a routing rule says `block`. Returns
+/// true if the address was one of those, and so the navigation, new tab or popup must be cancelled.
+fn handed_to_desktop(shared: &Shared, url: &str) -> bool {
+    use crate::router::{route, Action, Kind, Request, Source, Target};
+    let Some(scheme) = crate::router::desktop_scheme(url) else { return false };
+    let source = Source::Tab(shared.workspace.lock().unwrap().clone());
+    let decision = route(&Request { url: url.to_owned(), source, kind: Kind::Link, target: Target::SameTab });
+    if decision.action == Action::Block {
+        send(shared.id, ViewEvent::Route { action: Action::Block, url: url.to_owned() });
+        return true;
     }
-    let from_env = std::env::var("BROWSAH_ALLOW_SCHEMES").unwrap_or_default();
-    let signin = shared.allowed_schemes.lock().unwrap().iter().any(|s| s == scheme);
-    (signin || crate::router::scheme_allowed(scheme) || from_env.split(',').any(|s| !s.is_empty() && s == scheme)).then_some(signin)
+    let signin = shared.signin_schemes.lock().unwrap().contains(&scheme);
+    // A scheme with a handler is a web address: routed like a clicked link, else opened in a new tab so the page stays.
+    if let Some(web) = (!signin).then(|| crate::router::handler_url(url)).flatten() {
+        if !routed_elsewhere(shared, &web, Kind::Link, Target::NewTab) {
+            send(shared.id, ViewEvent::OpenTab { url: web, select: true });
+        }
+        return true;
+    }
+    send(shared.id, ViewEvent::ExternalLaunch { scheme, url: url.to_owned(), signin });
+    true
 }
 
 wrap_resource_request_handler! {
@@ -1334,10 +1345,7 @@ wrap_resource_request_handler! {
             Some(CookieRules::new(self.shared.clone()))
         }
 
-        // A page (a redirect at the end of a sign-in, say) navigates to an address with a scheme
-        // browsah does not handle. Hand it to the desktop only if this view was told that scheme is
-        // expected (`BrowserView::allow_scheme`, set for the callback of a sign-in another application
-        // started); anything else stays blocked.
+        // A page (a frame, or a redirect) loads an address browsah does not handle: the desktop's handler gets it.
         fn on_protocol_execution(
             &self,
             _b: Option<&mut Browser>,
@@ -1347,14 +1355,9 @@ wrap_resource_request_handler! {
         ) {
             let (Some(request), Some(allow)) = (request, allow_os_execution) else { return };
             let url = CefString::from(&request.url()).to_string();
-            let scheme = url.split_once(':').map(|(s, _)| s.to_lowercase()).unwrap_or_default();
             // Chromium's own launching needs a prompt that does not exist here, so the shell does it.
             *allow = 0;
-            if let Some(signin) = desktop_scheme(&self.shared, &scheme) {
-                send(self.shared.id, ViewEvent::ExternalLaunch { scheme, url, signin });
-            } else if !scheme.is_empty() {
-                send(self.shared.id, ViewEvent::SchemeBlocked(scheme));
-            }
+            handed_to_desktop(&self.shared, &url);
         }
 
         // The default would be "cancel" (a zero return value), which fails every request.
@@ -1415,7 +1418,7 @@ wrap_request_handler! {
             user_gesture: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             let Some(url) = target_url.map(|u| u.to_string()).filter(|_| user_gesture != 0) else { return 0 };
-            if routed_elsewhere(&self.shared, &url, crate::router::Kind::Link, crate::router::Target::NewTab) {
+            if handed_to_desktop(&self.shared, &url) || routed_elsewhere(&self.shared, &url, crate::router::Kind::Link, crate::router::Target::NewTab) {
                 return 1;
             }
             // Returning false would navigate the clicked tab itself, so a link that asks for a new
@@ -1447,16 +1450,11 @@ wrap_request_handler! {
             if frame.is_main() == 0 {
                 return 0;
             }
-            // An address the desktop is to handle (a sign-in's `claude://` callback, a `zoommtg://` link): hand it over here and cancel the
+            // An address the desktop is to handle (a sign-in's `claude://` callback, a `mailto:` link): hand it over here and cancel the
             // navigation. Left to Chromium it was handed over too, but the tab then showed "This site can't be reached"
             // (ERR_UNKNOWN_URL_SCHEME) over the page it came from.
-            {
-                let url = CefString::from(&request.url()).to_string();
-                let scheme = url.split_once(':').map(|(s, _)| s.to_lowercase()).unwrap_or_default();
-                if let Some(signin) = desktop_scheme(&self.shared, &scheme) {
-                    send(self.shared.id, ViewEvent::ExternalLaunch { scheme, url, signin });
-                    return 1;
-                }
+            if handed_to_desktop(&self.shared, &CefString::from(&request.url()).to_string()) {
+                return 1;
             }
             if is_redirect != 0 {
                 // A hop of the redirects of a clicked link: with `routing.follow_redirects`, judge where it leads (a tracking or
@@ -2352,9 +2350,9 @@ impl BrowserView {
         *self.shared.downloads.lock().unwrap() = (dir, ask);
     }
 
-    /// Allow this view to hand addresses with `scheme` to the desktop (a sign-in's callback).
-    pub fn allow_scheme(&self, scheme: &str) {
-        self.shared.allowed_schemes.lock().unwrap().push(scheme.to_lowercase());
+    /// A sign-in in this view is to return on `scheme`: once it has, the window has nothing more to show.
+    pub fn expect_signin_scheme(&self, scheme: &str) {
+        self.shared.signin_schemes.lock().unwrap().push(scheme.to_lowercase());
     }
 
     /// Tell the view which workspace it is in (the router's idea of where a link came from).

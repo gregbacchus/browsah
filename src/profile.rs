@@ -295,10 +295,20 @@ pub fn exec_quote(s: &str) -> String {
     }
 }
 
+/// `x-scheme-handler/...` entries for the schemes of `routing.scheme_handlers`, to follow the web ones.
+pub fn mime_types(schemes: &[String]) -> String {
+    schemes.iter().map(|s| format!("x-scheme-handler/{s};")).collect()
+}
+
+/// The schemes this profile handles: its own and the application's.
+pub fn handled_schemes(p: &Profile) -> Vec<String> {
+    crate::router::handler_schemes(&[crate::config::default_path(), p.dir.join("profile.yaml")])
+}
+
 /// The `.desktop` entry for a profile. Each profile declares the web handlers, so GNOME's
 /// default-browser setting can name one of them and external links reach that profile.
 /// `exe` is the browsah binary; `libs` is the directory holding `libcef.so` (no rpath yet).
-pub fn desktop_entry(p: &Profile, exe: &Path, libs: &Path) -> String {
+pub fn desktop_entry(p: &Profile, exe: &Path, libs: &Path, schemes: &[String]) -> String {
     let id = app_id(&p.id);
     format!(
         "[Desktop Entry]\n\
@@ -313,7 +323,7 @@ pub fn desktop_entry(p: &Profile, exe: &Path, libs: &Path) -> String {
          StartupNotify=true\n\
          StartupWMClass={id}\n\
          Categories=Network;WebBrowser;\n\
-         MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n\
+         MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;{more}\n\
          Actions=new-window;\n\
          \n\
          [Desktop Action new-window]\n\
@@ -323,6 +333,7 @@ pub fn desktop_entry(p: &Profile, exe: &Path, libs: &Path) -> String {
         libs = exec_quote(&libs.to_string_lossy()),
         exe = exec_quote(&exe.to_string_lossy()),
         pid = p.id,
+        more = mime_types(schemes),
     )
 }
 
@@ -349,7 +360,7 @@ fn install(p: &Profile, exe: &Path, libs: &Path) -> std::io::Result<()> {
     p.ensure_dirs()?;
     std::fs::create_dir_all(applications_dir())?;
     std::fs::create_dir_all(icons_dir())?;
-    std::fs::write(applications_dir().join(format!("{}.desktop", p.app_id())), desktop_entry(p, exe, libs))?;
+    std::fs::write(applications_dir().join(format!("{}.desktop", p.app_id())), desktop_entry(p, exe, libs, &handled_schemes(p)))?;
     std::fs::write(icons_dir().join(format!("{}.svg", p.app_id())), icon_svg(p))?;
     // Best effort: let desktops notice the new entry and icon without a re-login.
     let _ = std::process::Command::new("update-desktop-database").arg(applications_dir()).status();
@@ -793,7 +804,8 @@ mod tests {
             config: ProfileConfig { name: Some("Work".into()), color: ColorPair::parse("#4a2f80 #7a56c2").ok(), ..Default::default() },
             dir: PathBuf::from("/x/work"),
         };
-        let d = desktop_entry(&p, Path::new("/opt/my apps/browsah"), Path::new("/opt/my apps"));
+        let d = desktop_entry(&p, Path::new("/opt/my apps/browsah"), Path::new("/opt/my apps"), &["mailto".to_owned()]);
+        assert!(d.contains("x-scheme-handler/https;x-scheme-handler/mailto;\n"));
         assert!(d.contains("Name=Browsah (Work)"));
         assert!(d.contains("StartupWMClass=be.geee.browsah.work"));
         assert!(d.contains("--profile=work %U"));

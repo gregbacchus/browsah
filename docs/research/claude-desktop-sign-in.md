@@ -1,5 +1,7 @@
 # Claude Desktop sign-in and the `claude://` hand-back
 
+> **Superseded 2027-01-02:** `routing.desktop_schemes` and `BROWSAH_ALLOW_SCHEMES` are gone; see [desktop-schemes.md](desktop-schemes.md).
+
 Date: 2026-11-20. Question: signing in to Claude Desktop through browsah ends on a `claude://` address that does nothing. Why?
 
 ## Environment
